@@ -129,13 +129,18 @@ class FakeDatasets:
 
 
 class FakeWorkspace:
-    """workspace_list answers from here: an empty top folder."""
+    """workspace_list and workspace_read answer from here: an empty top folder, an empty file."""
 
     def list_folder(self, project_id, path="", pattern=""):
         from sillytherin_agent.features.workspace.constants import LAB_ROOT_LABEL
         from sillytherin_agent.features.workspace.models import WorkspaceListing
 
         return WorkspaceListing(LAB_ROOT_LABEL, path, pattern, (), 0, False)
+
+    def read_file(self, project_id, path):
+        from sillytherin_agent.features.workspace.models import WorkspaceFile
+
+        return WorkspaceFile(".", path, 0, 0, "")
 
 
 class FakeSearch:

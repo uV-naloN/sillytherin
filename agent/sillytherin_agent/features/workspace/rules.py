@@ -8,13 +8,19 @@ import re
 
 from sillytherin_agent.features.workspace.constants import (
     LIST_MAX_ENTRIES,
+    READ_MAX_BYTES,
     SPECIAL_FILES_NOTE,
 )
-from sillytherin_agent.features.workspace.models import WorkspaceListing
+from sillytherin_agent.features.workspace.models import WorkspaceFile, WorkspaceListing
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
 OUTSIDE_MESSAGE = "No permission: that path is outside the open folder."
 UNREADABLE_MESSAGE = "No permission: that folder can't be read."
+UNREADABLE_FILE_MESSAGE = "No permission: that file can't be read."
+SPECIAL_MESSAGE = "No permission: that is a special system file, not a document."
+NOT_FOUND_FILE_MESSAGE = (
+    "No file at that path. Call workspace_list to see what is there."
+)
 FILE_TYPE_RE = re.compile(r"^[a-z0-9]{1,16}$")
 UTF8_MAX_CHAR_BYTES = 4
 
@@ -119,3 +125,84 @@ def step_line(listing: WorkspaceListing) -> str:
     ]
     shown = " and ".join(counts) or "0 items"
     return f"Listed {shown} matching {' '.join(listing.pattern.split())}."
+
+
+def decode_text(data: bytes) -> str | None:
+    """The text of UTF-8 bytes with a leading BOM removed, or None for a NUL byte or invalid UTF-8."""
+    if b"\x00" in data:
+        return None
+    try:
+        return data.decode("utf-8").removeprefix("\ufeff")
+    except UnicodeDecodeError:
+        return None
+
+
+def file_to_json(file: WorkspaceFile) -> str:
+    """The opened file as the model reads it: root, path, kind "file", size, line count and content."""
+    return json.dumps(
+        {
+            "root": file.root_label,
+            "path": file.path,
+            "kind": "file",
+            "size_bytes": file.size_bytes,
+            "lines": file.lines,
+            "content": file.content,
+        }
+    )
+
+
+def folder_to_json(listing: WorkspaceListing) -> str:
+    """A folder asked for as a file: kind "folder", a note saying so, and its listing."""
+    shown = f"{listing.path}/" if listing.path else "./"
+    return json.dumps(
+        {
+            "root": listing.root_label,
+            "path": shown,
+            "kind": "folder",
+            "note": f"{shown} is a folder, not a file. Open one of the files below.",
+            "listing": json.loads(listing_to_json(listing)),
+        }
+    )
+
+
+def read_step_line(result: WorkspaceFile | WorkspaceListing) -> str:
+    """One line for the chat step: a line count or a listing count, never names or content."""
+    if isinstance(result, WorkspaceListing):
+        return step_line(result)
+    return f"Read {result.lines:,} {'line' if result.lines == 1 else 'lines'}."
+
+
+def special_error() -> WorkspaceError:
+    """A pipe, device or socket: not a document."""
+    return WorkspaceError(
+        ErrorCode.NO_PERMISSION, SPECIAL_MESSAGE, {"reason": "special"}
+    )
+
+
+def unreadable_file_error() -> WorkspaceError:
+    """A file the process may not open."""
+    return WorkspaceError(
+        ErrorCode.NO_PERMISSION, UNREADABLE_FILE_MESSAGE, {"reason": "unreadable"}
+    )
+
+
+def not_found_file_error() -> WorkspaceError:
+    """No file at the path; points the model to workspace_list."""
+    return WorkspaceError(ErrorCode.NOT_FOUND, NOT_FOUND_FILE_MESSAGE)
+
+
+def too_large_error(size: int) -> WorkspaceError:
+    """A file over READ_MAX_BYTES, with its size and the limit."""
+    return WorkspaceError(
+        ErrorCode.TOO_LARGE,
+        f"That file is too large to open whole ({size:,} bytes, limit {READ_MAX_BYTES:,}).",
+        {"size_bytes": size, "limit_bytes": READ_MAX_BYTES},
+    )
+
+
+def not_text_error(name: str) -> WorkspaceError:
+    """A file that is not UTF-8 text, with its type taken from the name."""
+    kind = file_type(name)
+    return WorkspaceError(
+        ErrorCode.NOT_TEXT, f"That file is not text (type {kind}).", {"type": kind}
+    )

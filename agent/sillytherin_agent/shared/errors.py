@@ -12,7 +12,7 @@ class ErrorCode:
 
     NOT_FOUND = "NOT_FOUND"  # unknown project or cell id
     STALE = "STALE"  # the panel's version is out of date
-    TOO_LARGE = "TOO_LARGE"  # cell source over 100 KB
+    TOO_LARGE = "TOO_LARGE"  # cell source over 100 KB, or a workspace file too big to open whole
     BAD_TYPE = "BAD_TYPE"  # cell type is not code or markdown
     BAD_NAME = "BAD_NAME"  # project name can't become a valid id
     BAD_PAYLOAD = "BAD_PAYLOAD"  # missing or wrongly typed action field
@@ -39,6 +39,7 @@ class ErrorCode:
     LOOK_FIRST = "LOOK_FIRST"  # a download while the project has undescribed data the assistant hasn't looked at
     # workspace files
     NO_PERMISSION = "NO_PERMISSION"  # a path outside the open folder, or a folder that can't be read
+    NOT_TEXT = "NOT_TEXT"  # a workspace file that isn't UTF-8 text
     # Kaggle account
     KAGGLE_SIGNIN = "KAGGLE_SIGNIN"  # connecting to Kaggle failed or was cancelled
 

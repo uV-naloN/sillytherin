@@ -31,3 +31,12 @@ class WorkspaceListing:
     entries: tuple[WorkspaceEntry, ...]
     total: int  # entries that match pattern, before the cut
     truncated: bool  # total > LIST_MAX_ENTRIES
+
+
+@dataclass(frozen=True)
+class WorkspaceFile:
+    root_label: str  # what the model sees instead of the host path: "." or "/work"
+    path: str  # the normalised relative path the user typed, never the host path
+    size_bytes: int
+    lines: int
+    content: str

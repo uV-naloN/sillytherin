@@ -1,6 +1,7 @@
-"""Pure workspace rules: text sniff, name filter, inside check."""
+"""Pure workspace rules: text sniff, name filter, inside check, text decoding."""
 
 from sillytherin_agent.features.workspace.rules import (
+    decode_text,
     is_inside,
     looks_like_text,
     matches_pattern,
@@ -33,3 +34,19 @@ def test_pattern_ignores_case():
 
 def test_sibling_with_the_same_prefix_is_outside():
     assert is_inside("/w/lab", "/w/lab-old") is False
+
+
+def test_decodes_utf8():
+    assert decode_text("café ✓".encode()) == "café ✓"
+
+
+def test_strips_a_utf8_bom():
+    assert decode_text(b"\xef\xbb\xbfhi") == "hi"
+
+
+def test_decoding_a_nul_byte_gives_none():
+    assert decode_text(b"a\x00b") is None
+
+
+def test_latin1_bytes_are_not_text():
+    assert decode_text("café".encode("latin-1")) is None

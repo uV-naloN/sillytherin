@@ -53,6 +53,7 @@ from sillytherin_agent.features.web.tools import (
     web_search,
 )
 from sillytherin_agent.features.workspace.tools import list as workspace_list
+from sillytherin_agent.features.workspace.tools import read as workspace_read
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 from tests.conftest import FakeDatasetService, FakeKernels, override_config
 from tests.fakes.agent import (
@@ -107,6 +108,7 @@ TOOL_CASES = (
         {"dataset_id": "hf-org--name", "description": "Iris measurements"},
     ),
     (workspace_list.workspace_list, {"path": "src", "pattern": "*.py"}),
+    (workspace_read.workspace_read, {"path": "src/main.py"}),
 )
 PRIVATE_MARKER = "private-native-value"
 PROJECT = "project-a"
