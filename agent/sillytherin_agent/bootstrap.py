@@ -503,7 +503,11 @@ def build_app_container(
         openrouter_key=partial(provider_keys.key_for, "openrouter"),
         search=search,
         llm=llm_provider,
-        workspace=WorkspaceFiles(app_config.workspaces_dir, workspace_dir),
+        workspace=WorkspaceFiles(
+            app_config.workspaces_dir,
+            workspace_dir,
+            app_config.workspace_read_max_bytes,
+        ),
     )
     run_reply = partial(run_turn, services=turn_services)
     saved_chats = SqlSavedChats(app_config.workspaces_dir, utc_now)

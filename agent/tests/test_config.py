@@ -1,7 +1,9 @@
 import pytest
 
-from sillytherin_agent import config
+from sillytherin_agent import bootstrap, config
 from sillytherin_agent.config import check_levels
+from sillytherin_agent.features.workspace.service import WorkspaceFiles
+from tests.conftest import override_config
 
 
 def test_config_toml_loads_with_valid_levels():
@@ -50,3 +52,39 @@ def test_the_app_starts_without_an_openrouter_key() -> None:
     assert all(
         "OPENROUTER_API_KEY" not in problem for problem in setup_problems((3, 15))
     )
+
+
+# --- The limit is configurable ---
+
+
+def test_default_limit_is_256_kib():
+    assert config.settings().workspace_read_max_bytes == 262144
+
+
+def test_workspace_section_sets_the_limit(monkeypatch, tmp_path):
+    text = (config.ROOT / "config.toml").read_text()
+    assert "read_max_bytes = 262144" in text
+    (tmp_path / "config.toml").write_text(
+        text.replace("read_max_bytes = 262144", "read_max_bytes = 1000")
+    )
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    assert config.settings.__wrapped__().workspace_read_max_bytes == 1000
+
+
+def test_bootstrap_passes_the_setting(monkeypatch, tmp_path):
+    override_config(
+        monkeypatch,
+        workspaces_dir=tmp_path,
+        kaggle_token_file=tmp_path / "account.json",
+        workspace_read_max_bytes=123,
+    )
+    built = []
+
+    class SpyFiles(WorkspaceFiles):
+        def __init__(self, *args, **keywords):
+            super().__init__(*args, **keywords)
+            built.append(self)
+
+    monkeypatch.setattr(bootstrap, "WorkspaceFiles", SpyFiles)
+    bootstrap.build_app_container({})
+    assert [files._read_max_bytes for files in built] == [123]

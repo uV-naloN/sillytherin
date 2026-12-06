@@ -22,6 +22,7 @@ from sillytherin_agent.features.workspace.models import (
 )
 from sillytherin_agent.features.workspace.rules import (
     check_relative,
+    decode_prefix,
     decode_text,
     file_type,
     is_inside,
@@ -31,7 +32,6 @@ from sillytherin_agent.features.workspace.rules import (
     not_text_error,
     outside_error,
     special_error,
-    too_large_error,
     unreadable_error,
     unreadable_file_error,
 )
@@ -41,9 +41,15 @@ from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 class WorkspaceFiles:
     """Read-only listings of the open folder, or of the project's files when no folder was given at start."""
 
-    def __init__(self, workspaces_dir: Path, lab_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        workspaces_dir: Path,
+        lab_dir: Path | None = None,
+        read_max_bytes: int = READ_MAX_BYTES,
+    ) -> None:
         self._workspaces_dir = workspaces_dir
         self._lab_dir = lab_dir
+        self._read_max_bytes = read_max_bytes
 
     def root_for(self, project_id: str) -> WorkspaceRoot:
         """JupyterLab's folder as ".", else the project's files folder as "/work"."""
@@ -93,7 +99,7 @@ class WorkspaceFiles:
         )
 
     def read_file(self, project_id: str, path: str) -> WorkspaceFile | WorkspaceListing:
-        """One file whole as text, or the listing when the path is a folder."""
+        """One file as text, cut from its start when over the limit, or the listing when the path is a folder."""
         root = self.root_for(project_id)
         relative = check_relative(path)
         root_real = os.path.realpath(root.path)
@@ -110,24 +116,32 @@ class WorkspaceFiles:
             raise not_found_file_error() from error
         if not stat.S_ISREG(facts.st_mode):
             raise special_error()
-        if facts.st_size > READ_MAX_BYTES:
-            raise too_large_error(facts.st_size)
+        limit = self._read_max_bytes
         try:
             with open(target_real, "rb") as opened:
-                data = opened.read(READ_MAX_BYTES + 1)
+                data = opened.read(limit + 1)
         except PermissionError as error:
             raise unreadable_file_error() from error
         except OSError as error:
             raise not_found_file_error() from error
-        if len(data) > READ_MAX_BYTES:
-            raise too_large_error(len(data))
-        content = decode_text(data)
-        if content is None:
-            raise not_text_error(os.path.basename(target_real))
+        cut = len(data) > limit
+        if cut:
+            decoded = decode_prefix(data[:limit])
+            if decoded is None:
+                raise not_text_error(os.path.basename(target_real))
+            content, bytes_read = decoded
+            size = max(facts.st_size, len(data))
+        else:
+            text = decode_text(data)
+            if text is None:
+                raise not_text_error(os.path.basename(target_real))
+            content, bytes_read, size = text, 0, len(data)
         lines = content.count("\n") + (
             1 if content and not content.endswith("\n") else 0
         )
-        return WorkspaceFile(root.label, relative, len(data), lines, content)
+        return WorkspaceFile(
+            root.label, relative, size, lines, content, cut, bytes_read
+        )
 
 
 def _entry(root_real: str, full: str, shown: str) -> WorkspaceEntry:

@@ -1,5 +1,6 @@
 """Pure rules for workspace listings: no file-system access here."""
 
+import codecs
 import dataclasses
 import fnmatch
 import json
@@ -8,7 +9,6 @@ import re
 
 from sillytherin_agent.features.workspace.constants import (
     LIST_MAX_ENTRIES,
-    READ_MAX_BYTES,
     SPECIAL_FILES_NOTE,
 )
 from sillytherin_agent.features.workspace.models import WorkspaceFile, WorkspaceListing
@@ -139,16 +139,19 @@ def decode_text(data: bytes) -> str | None:
 
 def file_to_json(file: WorkspaceFile) -> str:
     """The opened file as the model reads it: root, path, kind "file", size, line count and content."""
-    return json.dumps(
-        {
-            "root": file.root_label,
-            "path": file.path,
-            "kind": "file",
-            "size_bytes": file.size_bytes,
-            "lines": file.lines,
-            "content": file.content,
-        }
-    )
+    result: dict[str, object] = {
+        "root": file.root_label,
+        "path": file.path,
+        "kind": "file",
+        "size_bytes": file.size_bytes,
+        "lines": file.lines,
+        "content": file.content,
+    }
+    if file.truncated:
+        result["truncated"] = True
+        result["bytes_read"] = file.bytes_read
+        result["note"] = cut_note(file.bytes_read, file.size_bytes)
+    return json.dumps(result)
 
 
 def folder_to_json(listing: WorkspaceListing) -> str:
@@ -169,7 +172,10 @@ def read_step_line(result: WorkspaceFile | WorkspaceListing) -> str:
     """One line for the chat step: a line count or a listing count, never names or content."""
     if isinstance(result, WorkspaceListing):
         return step_line(result)
-    return f"Read {result.lines:,} {'line' if result.lines == 1 else 'lines'}."
+    counted = f"Read {result.lines:,} {'line' if result.lines == 1 else 'lines'}"
+    if result.truncated:
+        return f"{counted} (cut at {result.bytes_read:,} bytes)."
+    return f"{counted}."
 
 
 def special_error() -> WorkspaceError:
@@ -191,18 +197,31 @@ def not_found_file_error() -> WorkspaceError:
     return WorkspaceError(ErrorCode.NOT_FOUND, NOT_FOUND_FILE_MESSAGE)
 
 
-def too_large_error(size: int) -> WorkspaceError:
-    """A file over READ_MAX_BYTES, with its size and the limit."""
-    return WorkspaceError(
-        ErrorCode.TOO_LARGE,
-        f"That file is too large to open whole ({size:,} bytes, limit {READ_MAX_BYTES:,}).",
-        {"size_bytes": size, "limit_bytes": READ_MAX_BYTES},
-    )
-
-
 def not_text_error(name: str) -> WorkspaceError:
     """A file that is not UTF-8 text, with its type taken from the name."""
     kind = file_type(name)
     return WorkspaceError(
         ErrorCode.NOT_TEXT, f"That file is not text (type {kind}).", {"type": kind}
+    )
+
+
+def decode_prefix(data: bytes) -> tuple[str, int] | None:
+    """The text of the first bytes of a cut file and how many bytes it used, an incomplete last character held back; None for a NUL byte or invalid UTF-8."""
+    if b"\x00" in data:
+        return None
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        text = decoder.decode(data, final=False)
+    except UnicodeDecodeError:
+        return None
+    held_back = len(decoder.getstate()[0])
+    return text.removeprefix("\ufeff"), len(data) - held_back
+
+
+def cut_note(bytes_read: int, size_bytes: int) -> str:
+    """The fixed note for the model when a file was cut: the two sizes, then what to tell the user."""
+    return (
+        f"Only the first {bytes_read:,} of {size_bytes:,} bytes were read; the rest was not opened "
+        "and the last line may be incomplete. Tell the user the file is larger than what you read, "
+        "say its total size, and say they can ask for a specific part."
     )
