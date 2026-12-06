@@ -68,6 +68,10 @@ stall_timeout_seconds = 120    # fail when no data arrives for this long
 token_file = "~/.config/sillytherin/kaggle-account.json"  # $XDG_CONFIG_HOME is used when set and this line is removed
 signin_timeout_seconds = 600   # how long the app waits for you to approve on Kaggle's page
 
+[workspace]
+# Largest part of a file the assistant opens: a bigger file opens from its start and the assistant says it was cut.
+read_max_bytes = 262144          # 256 KiB, about 64k tokens
+
 # Notebook workspace: one notebook, Python kernel (in Docker) and files folder
 # per project. Needs Docker Desktop running and the kernel image built:
 #   docker build -f docker/kernel.Dockerfile -t sillytherin-kernel:1 docker

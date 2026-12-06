@@ -48,6 +48,7 @@ class AppConfig:
     model_auto_run: bool
     risky_code_needs_approval: bool
     notebook_read_max_chars: int
+    workspace_read_max_bytes: int  # a file bigger than this opens only from its start
     docker_image: str
     docker_memory: str
     docker_cpus: float
@@ -112,6 +113,7 @@ def settings() -> AppConfig:
     picks = values.get("picks", {})
     config_home = Path(os.getenv("XDG_CONFIG_HOME") or "~/.config").expanduser()
     notebook = values.get("notebook", {})
+    workspace = values.get("workspace", {})
     docker = notebook.get("docker", {})
     return AppConfig(
         openrouter_url=values["openrouter"]["base_url"],
@@ -146,6 +148,7 @@ def settings() -> AppConfig:
         model_auto_run=notebook.get("model_auto_run", True),
         risky_code_needs_approval=notebook.get("risky_code_needs_approval", True),
         notebook_read_max_chars=notebook.get("read_max_chars", 12000),
+        workspace_read_max_bytes=workspace.get("read_max_bytes", 262_144),
         docker_image=docker.get("image", "sillytherin-kernel:1"),
         docker_memory=docker.get("memory", "2g"),
         docker_cpus=docker.get("cpus", 2),

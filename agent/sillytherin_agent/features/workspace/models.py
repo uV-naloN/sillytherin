@@ -40,3 +40,5 @@ class WorkspaceFile:
     size_bytes: int
     lines: int
     content: str
+    truncated: bool = False  # only the start of the file was read
+    bytes_read: int = 0  # bytes of the shown part; 0 unless truncated
