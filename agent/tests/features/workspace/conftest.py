@@ -29,6 +29,11 @@ def workspace_tree(root: Path) -> Path:
     (root / "data" / "iris.csv").write_text("a,b\n1,2\n")
     (root / ".env").write_text("SECRET=not-shown\n\n")
     (root / ".config" / "app.toml").write_text("x = 1\n")
+    (root / "notes30.md").write_text(
+        "".join(f"line {number}\n" for number in range(1, 31))
+    )
+    (root / "latin1.txt").write_bytes("café".encode("latin-1"))
+    (root / "bom.txt").write_bytes(b"\xef\xbb\xbfhi\n")
     outside = root.parent / "outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("secret\n")

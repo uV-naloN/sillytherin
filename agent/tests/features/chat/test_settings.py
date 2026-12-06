@@ -88,6 +88,7 @@ def test_each_switch_adds_its_own_tools():
         "dataset_delete",
         "dataset_describe",
         "workspace_list",
+        "workspace_read",
     ]
     assert names({"notebook": True}) == notebook
     assert (

@@ -13,7 +13,7 @@ from sillytherin_agent.features.workspace.constants import (
 )
 from sillytherin_agent.features.workspace.rules import listing_to_json, step_line
 from sillytherin_agent.features.workspace.tools.protocols import (
-    WorkspaceLister,
+    WorkspaceAccess,
     WorkspaceToolContext,
     resolve_workspace,
 )
@@ -51,7 +51,7 @@ async def workspace_list(
     path: str = "",
     pattern: str = "",
     *,
-    workspace: WorkspaceLister | None = None,
+    workspace: WorkspaceAccess | None = None,
 ) -> tuple[str, str]:
     """List one folder of the user's open workspace, one level deep, hidden items included.
 

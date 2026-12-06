@@ -2,7 +2,10 @@
 
 from typing import Protocol
 
-from sillytherin_agent.features.workspace.models import WorkspaceListing
+from sillytherin_agent.features.workspace.models import (
+    WorkspaceFile,
+    WorkspaceListing,
+)
 
 
 class WorkspaceLister(Protocol):
@@ -11,15 +14,25 @@ class WorkspaceLister(Protocol):
     ) -> WorkspaceListing: ...
 
 
+class WorkspaceReader(Protocol):
+    def read_file(
+        self, project_id: str, path: str
+    ) -> WorkspaceFile | WorkspaceListing: ...
+
+
+class WorkspaceAccess(WorkspaceLister, WorkspaceReader, Protocol):
+    """Everything the workspace tools use: list a folder, read a file."""
+
+
 class WorkspaceToolContext(Protocol):
     """What a workspace tool reads from the running message; never shown to the model."""
 
-    workspace: WorkspaceLister
+    workspace: WorkspaceAccess
     project_id: str  # the chat's project; the model can never choose it
 
 
 def resolve_workspace(
-    context: WorkspaceToolContext, bound: WorkspaceLister | None
-) -> WorkspaceLister:
+    context: WorkspaceToolContext, bound: WorkspaceAccess | None
+) -> WorkspaceAccess:
     """The workspace service bound to the tool at startup, or the one the message carries."""
     return bound if bound is not None else context.workspace

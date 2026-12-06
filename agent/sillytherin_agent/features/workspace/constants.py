@@ -9,5 +9,6 @@ SPECIAL_FILES_NOTE = (
 TEXT_SNIFF_BYTES = 4096  # bytes read from a file to decide whether it is text
 LIST_MAX_ENTRIES = 500  # entries shown per listing; the rest are counted
 ITEMS_COUNT_MAX = 1000  # entries counted inside each listed folder
+READ_MAX_BYTES = 262_144  # largest file opened whole
 PATH_MAX_CHARS = 1024
 PATTERN_MAX_CHARS = 200

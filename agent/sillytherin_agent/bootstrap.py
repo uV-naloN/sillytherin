@@ -86,7 +86,8 @@ from sillytherin_agent.features.web.tools import read_page, web_search
 from sillytherin_agent.features.web.tools.protocols import SearchAccess
 from sillytherin_agent.features.workspace.service import WorkspaceFiles
 from sillytherin_agent.features.workspace.tools import list as workspace_list
-from sillytherin_agent.features.workspace.tools.protocols import WorkspaceLister
+from sillytherin_agent.features.workspace.tools import read as workspace_read
+from sillytherin_agent.features.workspace.tools.protocols import WorkspaceAccess
 from sillytherin_agent.shared.clock import utc_now
 from sillytherin_agent.shared.ui import FeatureToggles
 
@@ -114,6 +115,7 @@ WORKSPACE_TOOLS: tuple[BaseTool, ...] = tuple(
         dataset_delete.dataset_delete,
         dataset_describe.dataset_describe,
         workspace_list.workspace_list,
+        workspace_read.workspace_read,
     )
 )
 _STEP_TITLE_FUNCTIONS = (
@@ -128,6 +130,7 @@ _STEP_TITLE_FUNCTIONS = (
     dataset_delete.step_title,
     dataset_describe.step_title,
     workspace_list.step_title,
+    workspace_read.step_title,
 )
 _STEP_TITLES = {
     native_tool.name: (native_tool, step_title)
@@ -151,7 +154,7 @@ NOTEBOOK_TOOL_NAMES = frozenset({"notebook_read", "notebook_run", "notebook_edit
 DATASET_TOOL_NAMES = frozenset(
     {"dataset_download", "dataset_list", "dataset_delete", "dataset_describe"}
 )
-WORKSPACE_FILE_TOOL_NAMES = frozenset({"workspace_list"})
+WORKSPACE_FILE_TOOL_NAMES = frozenset({"workspace_list", "workspace_read"})
 
 
 def bind_service(native_tool: BaseTool, keyword: str, service: object) -> BaseTool:
@@ -190,7 +193,7 @@ def dataset_bindings(datasets: DatasetAccess) -> dict[str, tuple[str, object]]:
     return {name: ("datasets", datasets) for name in DATASET_TOOL_NAMES}
 
 
-def workspace_bindings(workspace: WorkspaceLister) -> dict[str, tuple[str, object]]:
+def workspace_bindings(workspace: WorkspaceAccess) -> dict[str, tuple[str, object]]:
     return {name: ("workspace", workspace) for name in WORKSPACE_FILE_TOOL_NAMES}
 
 
@@ -230,7 +233,7 @@ def bind_workspace_tools(
     *,
     notebook: NotebookAccess,
     datasets: DatasetAccess,
-    workspace: WorkspaceLister | None = None,
+    workspace: WorkspaceAccess | None = None,
 ) -> Callable[[FeatureToggles], list[BaseTool]]:
     """The tool chooser with the notebook, dataset and workspace services bound into their tools."""
     return bind_tools(
@@ -287,7 +290,7 @@ class TurnToolContext:
     search: (
         SearchAccess  # web_search asks this; it knows the chosen provider and its key
     )
-    workspace: WorkspaceLister | None = (
+    workspace: WorkspaceAccess | None = (
         None  # lists the open folder; None only in tests that need no listing
     )
     approve_every_run: bool = False  # the notebook is the user's own (JupyterLab): every run is asked first, whatever the settings
@@ -304,7 +307,7 @@ def build_tool_context_factory(
     project_for: Callable[[ChatState], str],
     looked: ChatLooks,
     search: SearchAccess,
-    workspace: WorkspaceLister | None = None,
+    workspace: WorkspaceAccess | None = None,
 ) -> Callable[[ChatState], TurnToolContext]:
     def tool_context_for(chat: ChatState) -> TurnToolContext:
         page_notebook = chat.get(PAGE_NOTEBOOK_KEY)
@@ -342,7 +345,7 @@ def build_turn_services(
     search: SearchAccess,
     llm: LlmProviderService | None = None,
     select_tools: Callable[[FeatureToggles], list[BaseTool]] | None = None,
-    workspace: WorkspaceLister | None = None,
+    workspace: WorkspaceAccess | None = None,
 ) -> TurnServices:
     """The turn's services; `select_tools` is only replaced by tests that swap in their own tool functions."""
     return TurnServices(
