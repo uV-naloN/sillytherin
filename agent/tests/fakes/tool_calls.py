@@ -137,7 +137,7 @@ class FakeWorkspace:
 
         return WorkspaceListing(LAB_ROOT_LABEL, path, pattern, (), 0, False)
 
-    def read_file(self, project_id, path):
+    def read_file(self, project_id, path, start_line=None, end_line=None):
         from sillytherin_agent.features.workspace.models import WorkspaceFile
 
         return WorkspaceFile(".", path, 0, 0, "")

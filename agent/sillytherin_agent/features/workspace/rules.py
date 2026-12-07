@@ -127,14 +127,15 @@ def step_line(listing: WorkspaceListing) -> str:
     return f"Listed {shown} matching {' '.join(listing.pattern.split())}."
 
 
-def decode_text(data: bytes) -> str | None:
-    """The text of UTF-8 bytes with a leading BOM removed, or None for a NUL byte or invalid UTF-8."""
+def decode_text(data: bytes, strip_bom: bool = True) -> str | None:
+    """The text of UTF-8 bytes with a leading BOM removed unless strip_bom is False, or None for a NUL byte or invalid UTF-8."""
     if b"\x00" in data:
         return None
     try:
-        return data.decode("utf-8").removeprefix("\ufeff")
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
+    return text.removeprefix("\ufeff") if strip_bom else text
 
 
 def file_to_json(file: WorkspaceFile) -> str:
@@ -147,10 +148,21 @@ def file_to_json(file: WorkspaceFile) -> str:
         "lines": file.lines,
         "content": file.content,
     }
+    note = None
+    if file.start_line is not None:
+        result["content"] = number_lines(file.content, file.start_line)
+        result["start_line"] = file.start_line
+        result["end_line"] = file.start_line + file.lines - 1
+        if file.file_lines is not None:
+            result["file_lines"] = file.file_lines
+        note = range_note(file)
+    elif file.truncated:
+        note = cut_note(file.bytes_read, file.size_bytes)
     if file.truncated:
         result["truncated"] = True
         result["bytes_read"] = file.bytes_read
-        result["note"] = cut_note(file.bytes_read, file.size_bytes)
+    if note is not None:
+        result["note"] = note
     return json.dumps(result)
 
 
@@ -172,6 +184,13 @@ def read_step_line(result: WorkspaceFile | WorkspaceListing) -> str:
     """One line for the chat step: a line count or a listing count, never names or content."""
     if isinstance(result, WorkspaceListing):
         return step_line(result)
+    if result.start_line is not None:
+        counted = f"Read lines {result.start_line:,} to {result.start_line + result.lines - 1:,}"
+        return (
+            f"{counted} (cut at {result.bytes_read:,} bytes)."
+            if result.truncated
+            else f"{counted}."
+        )
     counted = f"Read {result.lines:,} {'line' if result.lines == 1 else 'lines'}"
     if result.truncated:
         return f"{counted} (cut at {result.bytes_read:,} bytes)."
@@ -205,7 +224,7 @@ def not_text_error(name: str) -> WorkspaceError:
     )
 
 
-def decode_prefix(data: bytes) -> tuple[str, int] | None:
+def decode_prefix(data: bytes, strip_bom: bool = True) -> tuple[str, int] | None:
     """The text of the first bytes of a cut file and how many bytes it used, an incomplete last character held back; None for a NUL byte or invalid UTF-8."""
     if b"\x00" in data:
         return None
@@ -215,7 +234,7 @@ def decode_prefix(data: bytes) -> tuple[str, int] | None:
     except UnicodeDecodeError:
         return None
     held_back = len(decoder.getstate()[0])
-    return text.removeprefix("\ufeff"), len(data) - held_back
+    return (text.removeprefix("\ufeff") if strip_bom else text), len(data) - held_back
 
 
 def cut_note(bytes_read: int, size_bytes: int) -> str:
@@ -223,5 +242,86 @@ def cut_note(bytes_read: int, size_bytes: int) -> str:
     return (
         f"Only the first {bytes_read:,} of {size_bytes:,} bytes were read; the rest was not opened "
         "and the last line may be incomplete. Tell the user the file is larger than what you read, "
-        "say its total size, and say they can ask for a specific part."
+        "say its total size, and say they can ask for a specific part. "
+        "Use start_line and end_line to read another part."
     )
+
+
+def check_range(start_line: int | None, end_line: int | None) -> tuple[int, int | None]:
+    """The range with its defaults filled in: start 1 when absent, end None for "as much as fits"."""
+    start = 1 if start_line is None else start_line
+    if start < 1 or (end_line is not None and end_line < start):
+        raise bad_range_error()
+    return start, end_line
+
+
+def bad_range_error() -> WorkspaceError:
+    """Numbers that cannot be a line range; the model is told to ask the user which part they want."""
+    return WorkspaceError(
+        ErrorCode.BAD_RANGE,
+        "Not a valid line range: start_line must be 1 or more, and end_line must not be before start_line. "
+        "Tell the user and ask which part they want.",
+        {"reason": "invalid"},
+    )
+
+
+def past_end_error(start_line: int, file_lines: int) -> WorkspaceError:
+    """A start line the file does not have, with the file's real line count."""
+    return WorkspaceError(
+        ErrorCode.BAD_RANGE,
+        f"The file has only {file_lines:,} {'line' if file_lines == 1 else 'lines'}, so line {start_line:,} is past the end. "
+        "Tell the user how many lines the file has and ask which part they want.",
+        {"reason": "past_end", "file_lines": file_lines},
+    )
+
+
+def too_far_error(
+    start_line: int, lines_counted: int, scanned_bytes: int
+) -> WorkspaceError:
+    """A start line that begins after the scan cap, with how far the count got."""
+    return WorkspaceError(
+        ErrorCode.BAD_RANGE,
+        f"Line {start_line:,} is too far into this file: the first {scanned_bytes:,} bytes "
+        f"(up to line {lines_counted:,}) were counted without reaching it. Tell the user this tool "
+        "cannot reach that part of the file and ask for an earlier one.",
+        {
+            "reason": "too_far",
+            "scanned_bytes": scanned_bytes,
+            "lines_counted": lines_counted,
+        },
+    )
+
+
+def range_note(file: WorkspaceFile) -> str | None:
+    """The note for a ranged result that was cut or ran past the end of the file; None otherwise."""
+    start = file.start_line or 1
+    end = start + file.lines - 1
+    if file.truncated:
+        if end == start and not file.content.endswith("\n"):
+            return (
+                f"Line {start:,} is longer than the {file.bytes_read:,} bytes that were read, so only its start "
+                "is returned. Tell the user the line was cut; this tool cannot read the rest of a single line."
+            )
+        complete = file.content.endswith("\n")
+        incomplete = "" if complete else f"; line {end:,} may be incomplete"
+        return (
+            f"Lines {start:,} to {end:,} are returned, cut at {file.bytes_read:,} bytes{incomplete}. "
+            "Tell the user the range was cut and where it stopped; to continue, call workspace_read again "
+            f"with start_line {end + 1 if complete else end:,}."
+        )
+    if file.ran_past_end:
+        return (
+            f"The file ends at line {file.file_lines:,}; lines {start:,} to {file.file_lines:,} are returned. "
+            "Tell the user the file ends there."
+        )
+    return None
+
+
+def number_lines(text: str, first: int) -> str:
+    """The text with every line prefixed by its number and ": ", counting from first; line endings are kept."""
+    lines = text.split("\n")
+    tail = lines.pop()
+    rows = [line + "\n" for line in lines]
+    if tail:
+        rows.append(tail)
+    return "".join(f"{first + index}: {row}" for index, row in enumerate(rows))

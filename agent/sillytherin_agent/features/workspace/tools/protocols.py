@@ -16,7 +16,11 @@ class WorkspaceLister(Protocol):
 
 class WorkspaceReader(Protocol):
     def read_file(
-        self, project_id: str, path: str
+        self,
+        project_id: str,
+        path: str,
+        start_line: int | None = None,
+        end_line: int | None = None,
     ) -> WorkspaceFile | WorkspaceListing: ...
 
 

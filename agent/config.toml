@@ -71,6 +71,8 @@ signin_timeout_seconds = 600   # how long the app waits for you to approve on Ka
 [workspace]
 # Largest part of a file the assistant opens: a bigger file opens from its start and the assistant says it was cut.
 read_max_bytes = 262144          # 256 KiB, about 64k tokens
+# How far into a file the assistant counts lines to reach a chosen start line; a start line that begins later is refused.
+scan_max_bytes = 1073741824      # 1 GiB
 
 # Notebook workspace: one notebook, Python kernel (in Docker) and files folder
 # per project. Needs Docker Desktop running and the kernel image built:

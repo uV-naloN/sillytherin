@@ -49,6 +49,9 @@ class AppConfig:
     risky_code_needs_approval: bool
     notebook_read_max_chars: int
     workspace_read_max_bytes: int  # a file bigger than this opens only from its start
+    workspace_scan_max_bytes: (
+        int  # bytes counted before a chosen start line; a later start line is refused
+    )
     docker_image: str
     docker_memory: str
     docker_cpus: float
@@ -149,6 +152,7 @@ def settings() -> AppConfig:
         risky_code_needs_approval=notebook.get("risky_code_needs_approval", True),
         notebook_read_max_chars=notebook.get("read_max_chars", 12000),
         workspace_read_max_bytes=workspace.get("read_max_bytes", 262_144),
+        workspace_scan_max_bytes=workspace.get("scan_max_bytes", 1_073_741_824),
         docker_image=docker.get("image", "sillytherin-kernel:1"),
         docker_memory=docker.get("memory", "2g"),
         docker_cpus=docker.get("cpus", 2),

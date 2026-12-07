@@ -88,3 +88,39 @@ def test_bootstrap_passes_the_setting(monkeypatch, tmp_path):
     monkeypatch.setattr(bootstrap, "WorkspaceFiles", SpyFiles)
     bootstrap.build_app_container({})
     assert [files._read_max_bytes for files in built] == [123]
+
+
+# --- The cap is configurable ---
+
+
+def test_default_scan_cap_is_1_gib():
+    assert config.settings().workspace_scan_max_bytes == 1_073_741_824
+
+
+def test_workspace_section_sets_the_scan_cap(monkeypatch, tmp_path):
+    text = (config.ROOT / "config.toml").read_text()
+    assert "scan_max_bytes = 1073741824" in text
+    (tmp_path / "config.toml").write_text(
+        text.replace("scan_max_bytes = 1073741824", "scan_max_bytes = 5000")
+    )
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    assert config.settings.__wrapped__().workspace_scan_max_bytes == 5000
+
+
+def test_bootstrap_passes_the_scan_cap(monkeypatch, tmp_path):
+    override_config(
+        monkeypatch,
+        workspaces_dir=tmp_path,
+        kaggle_token_file=tmp_path / "account.json",
+        workspace_scan_max_bytes=123,
+    )
+    built = []
+
+    class SpyFiles(WorkspaceFiles):
+        def __init__(self, *args, **keywords):
+            super().__init__(*args, **keywords)
+            built.append(self)
+
+    monkeypatch.setattr(bootstrap, "WorkspaceFiles", SpyFiles)
+    bootstrap.build_app_container({})
+    assert [files._scan_max_bytes for files in built] == [123]

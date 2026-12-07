@@ -1,5 +1,6 @@
 """A real workspace tree on disk and a snapshot of it, for the workspace tests."""
 
+import builtins
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -79,6 +80,49 @@ def lock() -> Iterator:
     yield apply
     for path in locked:
         os.chmod(path, 0o755)
+
+
+def write_numbered(
+    folder: Path, name: str, lines: int, *, eol: str = "\n", trailing: bool = True
+) -> Path:
+    """name in folder: `line N` rows, `lines` of them, each ended by eol, the last one only when trailing."""
+    text = "".join(f"line {number}{eol}" for number in range(1, lines + 1))
+    path = folder / name
+    path.write_bytes(text.encode() if trailing else text.removesuffix(eol).encode())
+    return path
+
+
+def spy_reads(monkeypatch: pytest.MonkeyPatch, path: Path) -> list[int]:
+    """Record every read(size) on `path` while a test runs; an empty list means the file was never read."""
+    sizes: list[int] = []
+    real_open = builtins.open
+
+    class ReadSpy:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_error):
+            self._handle.close()
+
+        def __getattr__(self, name):
+            return getattr(self._handle, name)
+
+        def read(self, count=-1):
+            data = self._handle.read(count)
+            sizes.append(len(data))
+            return data
+
+    def spying_open(opened, *args, **keywords):
+        handle = real_open(opened, *args, **keywords)
+        if os.path.realpath(opened) == os.path.realpath(path):
+            return ReadSpy(handle)
+        return handle
+
+    monkeypatch.setattr(builtins, "open", spying_open)
+    return sizes
 
 
 def paths_of(listing) -> list[str]:
