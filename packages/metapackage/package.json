@@ -100,6 +100,7 @@
     "@jupyterlab/mermaid-extension": "^4.7.0-rc.0",
     "@jupyterlab/metadataform": "^4.7.0-rc.0",
     "@jupyterlab/metadataform-extension": "^4.7.0-rc.0",
+    "@jupyterlab/missing-package-extension": "^4.7.0-rc.0",
     "@jupyterlab/nbconvert-css": "^4.7.0-rc.0",
     "@jupyterlab/nbformat": "^4.7.0-rc.0",
     "@jupyterlab/notebook": "^4.7.0-rc.0",
