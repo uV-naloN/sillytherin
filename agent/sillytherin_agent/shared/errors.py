@@ -40,6 +40,7 @@ class ErrorCode:
     # workspace files
     NO_PERMISSION = "NO_PERMISSION"  # a path outside the open folder, or a folder that can't be read
     NOT_TEXT = "NOT_TEXT"  # a workspace file that isn't UTF-8 text
+    BAD_RANGE = "BAD_RANGE"  # a line range that is not valid, or starts past the end or too far into the file
     # Kaggle account
     KAGGLE_SIGNIN = "KAGGLE_SIGNIN"  # connecting to Kaggle failed or was cancelled
 

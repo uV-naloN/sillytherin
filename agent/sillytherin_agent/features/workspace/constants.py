@@ -10,5 +10,9 @@ TEXT_SNIFF_BYTES = 4096  # bytes read from a file to decide whether it is text
 LIST_MAX_ENTRIES = 500  # entries shown per listing; the rest are counted
 ITEMS_COUNT_MAX = 1000  # entries counted inside each listed folder
 READ_MAX_BYTES = 262_144  # default limit: a bigger file opens only from its start
+SCAN_CHUNK_BYTES = (
+    65_536  # bytes read at a time while counting lines toward a chosen start line
+)
+SCAN_MAX_BYTES = 1_073_741_824  # default cap on the bytes counted before the start line
 PATH_MAX_CHARS = 1024
 PATTERN_MAX_CHARS = 200

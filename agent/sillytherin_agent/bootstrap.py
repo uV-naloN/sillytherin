@@ -507,6 +507,7 @@ def build_app_container(
             app_config.workspaces_dir,
             workspace_dir,
             app_config.workspace_read_max_bytes,
+            app_config.workspace_scan_max_bytes,
         ),
     )
     run_reply = partial(run_turn, services=turn_services)

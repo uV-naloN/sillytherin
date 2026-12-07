@@ -42,3 +42,8 @@ class WorkspaceFile:
     content: str
     truncated: bool = False  # only the start of the file was read
     bytes_read: int = 0  # bytes of the shown part; 0 unless truncated
+    start_line: int | None = None  # first line shown; None when no range was asked
+    file_lines: int | None = (
+        None  # the file's total lines, known only when the scan reached its end
+    )
+    ran_past_end: bool = False  # the range asked for lines the file does not have

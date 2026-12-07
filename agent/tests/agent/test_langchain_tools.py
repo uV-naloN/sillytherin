@@ -108,7 +108,10 @@ TOOL_CASES = (
         {"dataset_id": "hf-org--name", "description": "Iris measurements"},
     ),
     (workspace_list.workspace_list, {"path": "src", "pattern": "*.py"}),
-    (workspace_read.workspace_read, {"path": "src/main.py"}),
+    (
+        workspace_read.workspace_read,
+        {"path": "src/main.py", "start_line": None, "end_line": None},
+    ),
 )
 PRIVATE_MARKER = "private-native-value"
 PROJECT = "project-a"
