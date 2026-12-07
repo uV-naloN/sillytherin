@@ -187,6 +187,9 @@
       "path": "../metadataform-extension"
     },
     {
+      "path": "../missing-package-extension"
+    },
+    {
       "path": "../nbformat"
     },
     {

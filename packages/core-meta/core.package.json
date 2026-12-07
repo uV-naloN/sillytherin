@@ -27,6 +27,7 @@
     "@jupyter/ydoc": "^4.0.0-b1",
     "@jupyterlab/application": "~4.7.0-rc.0",
     "@jupyterlab/agent-window-extension": "~4.7.0-rc.0",
+    "@jupyterlab/missing-package-extension": "~4.7.0-rc.0",
     "@jupyterlab/application-extension": "~4.7.0-rc.0",
     "@jupyterlab/apputils": "~4.8.0-rc.0",
     "@jupyterlab/apputils-extension": "~4.7.0-rc.0",
@@ -156,6 +157,7 @@
   "dependencies": {
     "@jupyterlab/application": "~4.7.0-rc.0",
     "@jupyterlab/agent-window-extension": "~4.7.0-rc.0",
+    "@jupyterlab/missing-package-extension": "~4.7.0-rc.0",
     "@jupyterlab/application-extension": "~4.7.0-rc.0",
     "@jupyterlab/apputils-extension": "~4.7.0-rc.0",
     "@jupyterlab/audio-extension": "~4.7.0-rc.0",
@@ -238,6 +240,7 @@
     "version": "4.7.0rc0",
     "extensions": {
       "@jupyterlab/agent-window-extension": "",
+      "@jupyterlab/missing-package-extension": "",
       "@jupyterlab/application-extension": "",
       "@jupyterlab/apputils-extension": "",
       "@jupyterlab/audio-extension": "",
