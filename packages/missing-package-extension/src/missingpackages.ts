@@ -6,6 +6,7 @@ import type { Cell } from '@jupyterlab/cells';
 import type { INotebookTracker, Notebook } from '@jupyterlab/notebook';
 import { type Kernel, KernelMessage } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
+import { Widget } from '@lumino/widgets';
 import { checkCode, installCode, parseCheck, parseInstall } from './kernelcode';
 import { recognisedImport } from './packagenames';
 
@@ -19,7 +20,8 @@ export interface IMissingPackageInstallerOptions {
 
 /**
  * Reacts to a finished notebook cell: installs a missing recognised package in
- * the kernel's venv, and shows progress and the result in a toast.
+ * the kernel's venv, and shows progress, the result, or why it did not install
+ * in a toast.
  */
 export class MissingPackageInstaller {
   constructor(options: IMissingPackageInstallerOptions) {
@@ -67,7 +69,20 @@ export class MissingPackageInstaller {
       if (state === null) {
         state = parseCheck(await this._run(kernel, checkCode(found.module)));
       }
-      if (!state || !state.venv || state.found) {
+      if (!state || state.found) {
+        return;
+      }
+      if (!state.venv) {
+        const note = this._show(
+          this._notes.get(key) ?? null,
+          this._trans.__(
+            'Nothing was installed for %1: this notebook is not using a venv. (%2)',
+            found.distribution,
+            where
+          ),
+          'warning'
+        );
+        this._notes.set(key, note);
         return;
       }
 
@@ -107,9 +122,12 @@ export class MissingPackageInstaller {
             {
               label: this._trans.__('Details'),
               callback: () => {
+                const node = document.createElement('pre');
+                node.textContent = details;
+                node.style.whiteSpace = 'pre-wrap';
                 void showDialog({
                   title: this._trans.__('Installer details'),
-                  body: details,
+                  body: new Widget({ node }),
                   buttons: [Dialog.okButton()]
                 });
               }
@@ -129,25 +147,26 @@ export class MissingPackageInstaller {
     }
   }
 
-  /** Update the progress toast, or show a new one if the user closed it. */
+  /** Update the toast `id`, or emit a new one; returns the id now shown. */
   private _show(
-    progress: string | null,
+    id: string | null,
     message: string,
-    type: 'success' | 'error',
+    type: 'success' | 'error' | 'warning',
     actions?: Notification.IAction[]
-  ): void {
-    const updated =
-      progress !== null &&
+  ): string {
+    if (
+      id !== null &&
       Notification.update({
-        id: progress,
+        id,
         message,
         type,
         autoClose: false,
         actions
-      });
-    if (!updated) {
-      Notification.emit(message, type, { autoClose: false, actions });
+      })
+    ) {
+      return id;
     }
+    return Notification.emit(message, type, { autoClose: false, actions });
   }
 
   /** Run one snippet in the kernel and return its stdout. */
@@ -175,4 +194,6 @@ export class MissingPackageInstaller {
   private _tracker: INotebookTracker;
   private _trans: TranslationBundle;
   private _busy = new Set<string>();
+  /** Not-a-venv toast per `kernel.id:distribution`. */
+  private _notes = new Map<string, string>();
 }

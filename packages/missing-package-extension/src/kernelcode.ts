@@ -46,7 +46,10 @@ REDIRECTS = ("PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_PYTHON", "UV_TARGET", 
 
 def clean(text):
     text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
-    text = re.sub(r"://[^/\s@]*@", "://***@", text)
+    # A password may itself hold "/" or "@", so hide up to the last "@".
+    text = re.sub(r"://\S*@", "://***@", text)
+    # pip quotes the start of such a password as an invalid port.
+    text = re.sub(r"(cast to integer value as )'[^']*'", r"\1'***'", text)
     return re.sub(r"\?\S*", "?***", text)
 
 
@@ -99,7 +102,11 @@ def main():
     lines = [line for line in text.splitlines() if line.strip()]
     if code == 0:
         return reply(False, "Installed, but the module still cannot be imported", text)
-    failed = [line for line in lines if "ERROR:" in line or "error:" in line]
+    # "ERROR: Exception:" only announces a traceback, whose last line says why.
+    failed = [
+        line for line in lines
+        if ("ERROR:" in line or "error:" in line) and line.strip() != "ERROR: Exception:"
+    ]
     reason = (failed[-1] if failed else (lines[-1] if lines else "The installer failed"))
     return reply(False, reason.strip(), text)
 
