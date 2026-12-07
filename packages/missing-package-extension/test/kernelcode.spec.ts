@@ -89,6 +89,15 @@ function fakeUvPath(): string {
   return `${fakeBin}:${process.env.PATH ?? ''}`;
 }
 
+/** The reply line when the installer fails printing `output`. */
+function failingUv(output: string): string {
+  const venv = makeVenv(true);
+  fakeUv();
+  return runPython(venv, installCode(MODULE, DIST), {
+    env: baseEnv({ PATH: fakeUvPath(), FAKE_UV_OUTPUT: output })
+  }).stdout;
+}
+
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'mpi-kernelcode-'));
   wheelDir = path.join(root, 'wheels');
@@ -294,5 +303,55 @@ describe('#installCode()', () => {
     expect(reply?.ok === false ? reply.reason.length : 0).toBeLessThanOrEqual(
       120
     );
+  });
+
+  it('should report the error behind a crash', () => {
+    const out = failingUv(
+      'ERROR: Exception:\nTraceback (most recent call last):\nValueError: boom'
+    );
+    const reply = parseInstall(out);
+    expect(reply?.ok === false ? reply.reason : '').toBe('ValueError: boom');
+  });
+
+  it('should remove a password containing a slash', () => {
+    const out = failingUv(
+      'ERROR: could not fetch http://u:fakeA/fakeTail@host/simple'
+    );
+    expect(out).not.toContain('fakeA');
+    expect(out).not.toContain('fakeTail');
+    expect(out).toContain('host/simple');
+  });
+
+  it('should remove a password containing an at sign', () => {
+    const out = failingUv(
+      'ERROR: could not fetch http://u:fakeA@fakeTail@host/simple'
+    );
+    expect(out).not.toContain('fakeA');
+    expect(out).not.toContain('fakeTail');
+    expect(out).toContain('host/simple');
+  });
+
+  it('should remove a password echoed as a port', () => {
+    const out = failingUv(
+      "ValueError: Port could not be cast to integer value as 'fakeA'"
+    );
+    expect(out).not.toContain('fakeA');
+    expect(parseInstall(out)?.ok).toBe(false);
+  });
+
+  it('should hide a malformed sign-in from real pip', () => {
+    const venv = makeVenv();
+    const env = baseEnv({
+      PIP_INDEX_URL: 'http://u:fakeA/fakeTail@127.0.0.1:9/simple',
+      PIP_TIMEOUT: '1',
+      PIP_RETRIES: '0'
+    });
+    delete env.PIP_NO_INDEX;
+    const out = runPython(venv, installCode('missing_pkg', 'missing-pkg'), {
+      env
+    });
+    expect(parseInstall(out.stdout)?.ok).toBe(false);
+    expect(out.stdout).not.toContain('fakeA');
+    expect(out.stdout).not.toContain('fakeTail');
   });
 });

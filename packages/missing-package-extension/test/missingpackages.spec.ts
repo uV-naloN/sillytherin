@@ -5,6 +5,7 @@ import { Notification, showDialog } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
 import type { INotebookTracker, Notebook } from '@jupyterlab/notebook';
 import { nullTranslator } from '@jupyterlab/translation';
+import { Widget } from '@lumino/widgets';
 import { MissingPackageInstaller } from '../src/missingpackages';
 
 jest.mock('@jupyterlab/apputils', () => {
@@ -245,19 +246,22 @@ describe('MissingPackageInstaller', () => {
     });
 
     it('should show the installer messages as text', async () => {
-      const details = '<img src=x onerror=alert(1)>';
+      const details = 'ERROR: one\n<img src=x onerror=alert(1)>';
       const kernel = fakeKernel(
         'python3',
         standard(installFailed('pip failed', details))
       );
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       const { notebook, installer } = setup(kernel);
       await run(installer, notebook, missing('seaborn'));
       const actions = update.mock.calls.at(-1)?.[0].actions;
-      expect(actions).toBeDefined();
       actions?.[0].callback(new MouseEvent('click'));
-      expect(dialog).toHaveBeenCalledWith(
-        expect.objectContaining({ body: details })
-      );
+      const body = dialog.mock.calls[0]?.[0]?.body;
+      expect(body).toBeInstanceOf(Widget);
+      const node = (body as Widget).node;
+      expect(node.tagName).toBe('PRE');
+      expect(node.textContent).toBe(details);
+      expect(node.querySelector('img')).toBeNull();
     });
 
     it('should ignore a successful run', async () => {
@@ -268,10 +272,95 @@ describe('MissingPackageInstaller', () => {
       expect(emit).not.toHaveBeenCalled();
     });
 
-    it('should not install outside a venv', async () => {
-      const kernel = fakeKernel('python3', code =>
-        isInstall(code) ? INSTALLED : checkReply(false, false)
+    it('should say why nothing was installed outside a venv', async () => {
+      const kernel = fakeKernel('python3', () => checkReply(false, false));
+      const { notebook, installer } = setup(kernel);
+      await run(installer, notebook, missing('seaborn'));
+      expect(kernel.requests).toHaveLength(1);
+      expect(emit).toHaveBeenCalledWith(
+        'Nothing was installed for seaborn: this notebook is not using a venv. (analysis.ipynb)',
+        'warning',
+        { autoClose: false }
       );
+    });
+
+    it('should name the package in the venv note', async () => {
+      const kernel = fakeKernel('python3', () => checkReply(false, false));
+      const { notebook, installer } = setup(kernel);
+      await run(installer, notebook, missing('cv2'));
+      expect(emit).toHaveBeenCalledWith(
+        expect.stringContaining('opencv-python'),
+        'warning',
+        { autoClose: false }
+      );
+    });
+
+    it('should update the venv note on the next failed run', async () => {
+      const kernel = fakeKernel('python3', () => checkReply(false, false));
+      const { notebook, installer } = setup(kernel);
+      await run(installer, notebook, missing('seaborn'));
+      await run(installer, notebook, missing('seaborn'));
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'toast-1',
+          type: 'warning',
+          message:
+            'Nothing was installed for seaborn: this notebook is not using a venv. (analysis.ipynb)',
+          autoClose: false
+        })
+      );
+    });
+
+    it('should show a new venv note after dismissal', async () => {
+      update.mockReturnValue(false);
+      const kernel = fakeKernel('python3', () => checkReply(false, false));
+      const { notebook, installer } = setup(kernel);
+      await run(installer, notebook, missing('seaborn'));
+      await run(installer, notebook, missing('seaborn'));
+      expect(emit).toHaveBeenCalledTimes(2);
+    });
+
+    it('should keep one venv note per package', async () => {
+      const kernel = fakeKernel('python3', () => checkReply(false, false));
+      const { notebook, installer } = setup(kernel);
+      await run(installer, notebook, missing('seaborn'));
+      await run(installer, notebook, missing('cv2'));
+      expect(emit).toHaveBeenCalledTimes(2);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('should keep one venv note per kernel', async () => {
+      const panels = ['a.ipynb', 'b.ipynb'].map(label => ({
+        content: {} as Notebook,
+        title: { label },
+        sessionContext: {
+          session: {
+            kernel: fakeKernel('python3', () => checkReply(false, false))
+          }
+        }
+      }));
+      const tracker = {
+        find: (fn: (widget: (typeof panels)[number]) => boolean) =>
+          panels.find(fn)
+      } as unknown as INotebookTracker;
+      const installer = new MissingPackageInstaller({
+        tracker,
+        trans: nullTranslator.load('jupyterlab')
+      });
+      for (const panel of panels) {
+        await run(installer, panel.content, missing('seaborn'));
+      }
+      expect(emit.mock.calls.map(([message]) => message)).toEqual([
+        expect.stringContaining('a.ipynb'),
+        expect.stringContaining('b.ipynb')
+      ]);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('should not warn when the module is found', async () => {
+      const kernel = fakeKernel('python3', () => checkReply(false, true));
       const { notebook, installer } = setup(kernel);
       await run(installer, notebook, missing('seaborn'));
       expect(kernel.requests).toHaveLength(1);
