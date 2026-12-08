@@ -72,10 +72,23 @@ export class RunLog {
     return latest === origin || latest?.origin === origin;
   }
 
-  private _cells(
-    runs: WeakMap<Notebook, Map<string, IRun>>,
+  /** Keep the pending verdict of one failed run until it is taken. */
+  keep(notebook: Notebook, cellId: string, gaveUp: Promise<boolean>): void {
+    this._cells(this._verdicts, notebook).set(cellId, gaveUp);
+  }
+
+  /** Hand over the kept verdict, once. */
+  take(notebook: Notebook, cellId: string): Promise<boolean> | undefined {
+    const verdicts = this._cells(this._verdicts, notebook);
+    const verdict = verdicts.get(cellId);
+    verdicts.delete(cellId);
+    return verdict;
+  }
+
+  private _cells<T>(
+    runs: WeakMap<Notebook, Map<string, T>>,
     notebook: Notebook
-  ): Map<string, IRun> {
+  ): Map<string, T> {
     let cells = runs.get(notebook);
     if (!cells) {
       cells = new Map();
@@ -86,6 +99,38 @@ export class RunLog {
 
   private _latest = new WeakMap<Notebook, Map<string, IRun>>();
   private _expected = new WeakMap<Notebook, Map<string, IRun>>();
+  private _verdicts = new WeakMap<Notebook, Map<string, Promise<boolean>>>();
+}
+
+/** Start handling a failed run and keep its verdict, in the same tick. */
+export function startHandling(
+  runs: RunLog,
+  args: IExecutedArgs,
+  start: () => Promise<boolean>
+): void {
+  const verdict = start().catch(reason => {
+    console.error(reason);
+    return false;
+  });
+  runs.keep(args.notebook, args.cell.model.id, verdict);
+}
+
+/**
+ * Whether the installer gave up on the cell named by `widgetId` and `cellId`,
+ * once its installs and reruns end; never rejects.
+ */
+export function waitForInstall(
+  runs: RunLog,
+  find: (widgetId: string) => Notebook | undefined,
+  args: Readonly<Record<string, unknown>>
+): Promise<boolean> {
+  const { widgetId, cellId } = args;
+  const notebook = typeof widgetId === 'string' ? find(widgetId) : undefined;
+  const verdict =
+    notebook && typeof cellId === 'string'
+      ? runs.take(notebook, cellId)
+      : undefined;
+  return verdict ?? Promise.resolve(false);
 }
 
 /**

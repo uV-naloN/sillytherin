@@ -23,6 +23,12 @@ export interface IMissingPackageInstallerOptions {
   rerun?: typeof rerunCell;
 }
 
+/**
+ * How one install attempt ended: `gaveUp` when the package is still missing
+ * and nothing more will be tried, `skipped` when there is nothing to report.
+ */
+type Attempt = 'installed' | 'gaveUp' | 'skipped';
+
 /** The automatic reruns of one cell. */
 interface IChain {
   panel: NotebookPanel;
@@ -48,27 +54,28 @@ export class MissingPackageInstaller {
 
   /**
    * Handle one finished run; never rejects. Without `run`, install only.
+   * `true` when a recognised package is still missing and nothing more will be
+   * tried.
    */
-  async handle(args: IExecutedArgs, run?: IRun): Promise<void> {
+  async handle(args: IExecutedArgs, run?: IRun): Promise<boolean> {
     if (args.success) {
-      return;
+      return false;
     }
     const found = recognisedImport(args.error);
     if (found === null) {
-      return;
+      return false;
     }
     const panel = this._tracker.find(
       widget => widget.content === args.notebook
     );
     const kernel = panel?.sessionContext.session?.kernel;
     if (!panel || !kernel) {
-      return;
+      return false;
     }
     if (run) {
-      await this._repeat(panel, kernel, found, args.cell.model.id, run);
-    } else {
-      await this._attempt(panel, kernel, found);
+      return this._repeat(panel, kernel, found, args.cell.model.id, run);
     }
+    return (await this._attempt(panel, kernel, found)) === 'gaveUp';
   }
 
   /** End the reruns of one notebook and unlock its cells. */
@@ -82,7 +89,7 @@ export class MissingPackageInstaller {
 
   /**
    * Install, run the cell again, and repeat while it fails on another missing
-   * package.
+   * package; resolves as `handle()` does.
    */
   private async _repeat(
     panel: NotebookPanel,
@@ -90,7 +97,7 @@ export class MissingPackageInstaller {
     found: IRecognisedImport,
     cellId: string,
     origin: IRun
-  ): Promise<void> {
+  ): Promise<boolean> {
     const key = `${panel.id}:${cellId}`;
     const chain: IChain = {
       panel,
@@ -125,24 +132,27 @@ export class MissingPackageInstaller {
     try {
       let next: IRecognisedImport | null = found;
       for (let count = 0; next && count < MAX_RERUNS; count++) {
-        if (!(await this._attempt(panel, kernel, next, chain))) {
-          return;
+        const attempt = await this._attempt(panel, kernel, next, chain);
+        if (attempt !== 'installed') {
+          return attempt === 'gaveUp' && !chain.stopped;
         }
         const cell = this._target(chain, kernel);
         if (!cell) {
-          return;
+          return false;
         }
         this._lock(chain, cell);
         const withdraw = this._runs.expect(panel.content, cell, origin);
         const outcome = await this._rerun(panel, cell).finally(withdraw);
         if (!outcome || outcome.success) {
-          return;
+          return false;
         }
         next = recognisedImport(outcome.error);
         if (!this._target(chain, kernel)) {
-          return;
+          return false;
         }
       }
+      // Still set only when the reruns ran out.
+      return next !== null;
     } finally {
       kernel.statusChanged.disconnect(onStatus);
       cells?.changed.disconnect(onCells);
@@ -206,17 +216,17 @@ export class MissingPackageInstaller {
   }
 
   /**
-   * Check the kernel and install one package; `true` only if it was installed.
+   * Check the kernel and install one package.
    */
   private async _attempt(
     panel: NotebookPanel,
     kernel: Kernel.IKernelConnection,
     found: IRecognisedImport,
     chain?: IChain
-  ): Promise<boolean> {
+  ): Promise<Attempt> {
     const key = `${kernel.id}:${found.distribution}`;
     if (this._busy.has(key)) {
-      return false;
+      return 'skipped';
     }
     this._busy.add(key);
     const where = panel.title.label;
@@ -224,7 +234,7 @@ export class MissingPackageInstaller {
     try {
       const info = await kernel.info;
       if (info.language_info.name !== 'python') {
-        return false;
+        return 'skipped';
       }
       let check = await this._run(kernel, checkCode(found.module));
       if (!check.interrupted && parseCheck(check.stdout) === null) {
@@ -232,7 +242,7 @@ export class MissingPackageInstaller {
       }
       const state = check.interrupted ? null : parseCheck(check.stdout);
       if (!state || state.found || chain?.stopped) {
-        return false;
+        return 'skipped';
       }
       if (!state.venv) {
         const note = this._show(
@@ -245,7 +255,7 @@ export class MissingPackageInstaller {
           'warning'
         );
         this._notes.set(key, note);
-        return false;
+        return 'gaveUp';
       }
 
       const cell = chain && this._target(chain, kernel);
@@ -274,7 +284,7 @@ export class MissingPackageInstaller {
               ),
           'success'
         );
-        return true;
+        return 'installed';
       } else if (result?.ok === false) {
         const details = result.details;
         console.warn(
@@ -305,6 +315,7 @@ export class MissingPackageInstaller {
             }
           ]
         );
+        return 'gaveUp';
       } else if (progress !== null) {
         // Stopped, or the kernel was restarted: nothing to report.
         Notification.dismiss(progress);
@@ -316,7 +327,7 @@ export class MissingPackageInstaller {
     } finally {
       this._busy.delete(key);
     }
-    return false;
+    return 'skipped';
   }
 
   /** Update the toast `id`, or emit a new one; returns the id now shown. */

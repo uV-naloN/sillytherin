@@ -29,6 +29,7 @@ RUN_LABELS = {
     "timeout": "timed out",
 }
 NO_BINDINGS_NOTE = "Live bindings: not shown for the JupyterLab notebook; read earlier cells for names."
+INSTALL_FAILED_LINE = "JupyterLab could not fix the missing package automatically. Do not install it yourself; tell the user."
 
 
 def outputs_text(outputs: list[dict[str, Any]]) -> str:
@@ -62,11 +63,16 @@ def render_page_run(result: dict[str, Any]) -> str:
         f"\nCell id: {result.get('cell_id')}; notebook version: {result.get('version')}"
     )
     text = outputs_text(result.get("outputs", [])) or "(no output)"
+    # The page is not trusted to word this: only the exact flag adds our own line.
+    note = f"{INSTALL_FAILED_LINE}\n" if result.get("install_failed") is True else ""
     body = trim(
         f"[cell {result.get('execution_count')}] {label}: {text}",
-        MODEL_OUTPUT_MAX_CHARS - len(metadata) - TRUNCATION_NOTICE_MAX_CHARS,
+        MODEL_OUTPUT_MAX_CHARS
+        - len(note)
+        - len(metadata)
+        - TRUNCATION_NOTICE_MAX_CHARS,
     )
-    return body + metadata
+    return note + body + metadata
 
 
 class PageNotebook:

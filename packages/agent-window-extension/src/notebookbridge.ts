@@ -9,6 +9,7 @@ import type {
   NotebookPanel
 } from '@jupyterlab/notebook';
 import type { IOutput } from '@jupyterlab/nbformat';
+import type { CommandRegistry } from '@lumino/commands';
 
 /**
  * What the agent asked for: read the open notebook, add and run a cell, or
@@ -26,6 +27,8 @@ export interface INotebookAnswer {
 }
 
 const OUTPUT_MAX_CHARS = 4000;
+/** Offered by the missing package extension, when it is enabled. */
+const WAIT_COMMAND = 'missing-package:wait';
 const ANSI_COLOR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -76,7 +79,10 @@ function outputLine(output: IOutput): IOutputLine {
 }
 
 export class NotebookBridge {
-  constructor(private _tracker: INotebookTracker) {}
+  constructor(
+    private _tracker: INotebookTracker,
+    private _commands: CommandRegistry
+  ) {}
 
   /** Run one request; never throws: a refusal is an answer with `ok: false`. */
   async handle(request: INotebookRequest): Promise<INotebookAnswer> {
@@ -162,8 +168,30 @@ export class NotebookBridge {
     await panel.sessionContext.ready;
     notebook.activeCellIndex = index;
     notebook.deselectAll();
+    // By id: the cell can move while it runs or while a package installs.
+    const cellId = this._cells(panel)[index].id;
     await NotebookActions.run(notebook, panel.sessionContext);
-    const model = this._cells(panel)[index] as ICodeCellModel;
+    const result = this._result(panel, cellId);
+    if (result.status !== 'error') {
+      return result;
+    }
+    const gaveUp = await this._waitForInstall(panel, cellId);
+    const final = this._result(panel, cellId);
+    return gaveUp ? { ...final, installFailed: true } : final;
+  }
+
+  /** The cell as it is now. */
+  private _result(
+    panel: NotebookPanel,
+    cellId: string
+  ): Record<string, unknown> {
+    const found = panel.content.model
+      ? this._cells(panel).find(cell => cell.id === cellId)
+      : undefined;
+    if (!found) {
+      throw new RequestError('That cell is no longer in the notebook.');
+    }
+    const model = found as ICodeCellModel;
     const outputs = (model.outputs.toJSON() as IOutput[]).map(outputLine);
     const failed = outputs.some(o => o.kind === 'error');
     return {
@@ -173,6 +201,26 @@ export class NotebookBridge {
       version: this._version(panel),
       outputs
     };
+  }
+
+  /**
+   * Wait for any install and rerun of a failed cell; `true` if the installer
+   * gave up on a missing package.
+   */
+  private async _waitForInstall(
+    panel: NotebookPanel,
+    cellId: string
+  ): Promise<boolean> {
+    if (!this._commands.hasCommand(WAIT_COMMAND)) {
+      return false;
+    }
+    try {
+      const args = { widgetId: panel.id, cellId };
+      return (await this._commands.execute(WAIT_COMMAND, args)) === true;
+    } catch (error) {
+      console.warn(error);
+      return false;
+    }
   }
 
   private async _run(
