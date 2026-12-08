@@ -5,8 +5,11 @@ import { Notification, showDialog } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
 import type { INotebookTracker, Notebook } from '@jupyterlab/notebook';
 import { nullTranslator } from '@jupyterlab/translation';
+import { Signal } from '@lumino/signaling';
 import { Widget } from '@lumino/widgets';
 import { MissingPackageInstaller } from '../src/missingpackages';
+import type { IRerunOutcome } from '../src/rerun';
+import { RunLog } from '../src/runs';
 
 jest.mock('@jupyterlab/apputils', () => {
   const actual = jest.requireActual('@jupyterlab/apputils');
@@ -23,7 +26,7 @@ interface IRequest {
 }
 
 /** What the fake kernel answers: a status and its stdout, or a restart. */
-type Reply = { status: string; stdout: string } | 'restart';
+type Reply = { status: string; stdout: string; ename?: string } | 'restart';
 
 let kernelCount = 0;
 
@@ -40,13 +43,14 @@ function fakeKernel(
     name,
     info: Promise.resolve({ language_info: { name: language } }),
     requests,
+    statusChanged: new Signal<object, string>({}),
     requestExecute(content: { code: string } & Record<string, unknown>) {
       const { code, ...options } = content;
       requests.push({ code, options });
       const outcome = handler(code);
       const future: {
         onIOPub?: (msg: unknown) => void;
-        done?: Promise<{ content: { status: string } }>;
+        done?: Promise<{ content: { status: string; ename?: string } }>;
       } = {};
       future.done = (async () => {
         // The installer sets onIOPub after this call returns.
@@ -61,7 +65,7 @@ function fakeKernel(
             content: { name: 'stdout', text: reply.stdout }
           });
         }
-        return { content: { status: reply.status } };
+        return { content: { status: reply.status, ename: reply.ename } };
       })();
       return future;
     }
@@ -117,7 +121,8 @@ function setup(kernel: FakeKernel | null) {
   } as unknown as INotebookTracker;
   const installer = new MissingPackageInstaller({
     tracker,
-    trans: nullTranslator.load('jupyterlab')
+    trans: nullTranslator.load('jupyterlab'),
+    runs: new RunLog()
   });
   return { notebook, installer };
 }
@@ -129,6 +134,157 @@ async function run(
   success = false
 ): Promise<void> {
   await installer.handle({ notebook, cell: {} as Cell, success, error });
+}
+
+const OK: IRerunOutcome = { success: true };
+
+function failsWith(errorName?: string): IRerunOutcome {
+  return { success: false, error: { errorName, errorValue: 'x' } };
+}
+
+function failsOn(module: string): IRerunOutcome {
+  return { success: false, error: missing(module) };
+}
+
+/** Each rerun finds the next missing package. */
+const NEXT_MISSING = ['cv2', 'yaml', 'PIL'].map(failsOn);
+
+function fakeCell(source = 'import seaborn') {
+  const cell = {
+    source,
+    isDisposed: false,
+    viewOnly: false,
+    model: {
+      id: 'c1',
+      type: 'code',
+      sharedModel: { getSource: () => cell.source }
+    }
+  };
+  return cell;
+}
+
+/** A recorded run of one cell; reruns answer with `outcomes` in turn. */
+function scenario(
+  options: {
+    outcomes?: (IRerunOutcome | (() => IRerunOutcome))[];
+    handler?: (code: string) => Reply | Promise<Reply>;
+    language?: string;
+  } = {}
+) {
+  const { outcomes = [OK], handler = standard(), language } = options;
+  const kernel = fakeKernel('python3', handler, language);
+  const cell = fakeCell();
+  const cellsChanged = new Signal<object, void>({});
+  const content = {
+    viewOnly: false,
+    widgets: [cell],
+    model: { cells: { changed: cellsChanged } }
+  };
+  const notebook = content as unknown as Notebook;
+  const panel = {
+    id: 'panel-1',
+    isDisposed: false,
+    content,
+    title: { label: 'analysis.ipynb' },
+    sessionContext: {
+      session: { kernel },
+      pendingInput: false,
+      isTerminating: false
+    }
+  };
+  const tracker = {
+    find: (fn: (widget: typeof panel) => boolean) => [panel].find(fn)
+  } as unknown as INotebookTracker;
+  const runs = new RunLog();
+  const reruns: ReturnType<typeof fakeCell>[] = [];
+  const installer = new MissingPackageInstaller({
+    tracker,
+    trans: nullTranslator.load('jupyterlab'),
+    runs,
+    rerun: async (_, target) => {
+      runs.scheduled(notebook, target);
+      reruns.push(target as unknown as ReturnType<typeof fakeCell>);
+      const next = outcomes[reruns.length - 1] ?? OK;
+      return typeof next === 'function' ? next() : next;
+    }
+  });
+  const schedule = () => runs.scheduled(notebook, cell as unknown as Cell);
+  const args = (error: unknown, success: boolean) => ({
+    notebook,
+    cell: cell as unknown as Cell,
+    success,
+    error
+  });
+  /** Record a run of the cell, finish it, and hand it to the installer. */
+  const start = (
+    error: unknown = missing('seaborn'),
+    success = false,
+    beforeHandle: () => void = () => undefined
+  ) => {
+    schedule();
+    const finished = args(error, success);
+    const failure = runs.forFailure(finished);
+    beforeHandle();
+    return installer.handle(finished, failure?.run);
+  };
+  return {
+    kernel,
+    cell,
+    content,
+    cellsChanged,
+    panel,
+    runs,
+    reruns,
+    installer,
+    schedule,
+    start
+  };
+}
+
+/** Holds the install open until `finish` is called. */
+function heldInstall() {
+  let finish: (reply?: Reply) => void = () => undefined;
+  const held = new Promise<Reply>(resolve => {
+    finish = (reply = INSTALLED) => resolve(reply);
+  });
+  const handler = (code: string) =>
+    isInstall(code) ? held : checkReply(true, false);
+  return { handler, finish };
+}
+
+async function installing(kernel: FakeKernel): Promise<void> {
+  while (!kernel.requests.some(r => isInstall(r.code))) {
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+}
+
+/** Start with the install held open, apply `change`, then let it finish. */
+async function whileInstalling(
+  change: (s: ReturnType<typeof scenario>) => void
+) {
+  const { handler, finish } = heldInstall();
+  const s = scenario({ handler, outcomes: NEXT_MISSING });
+  const pending = s.start();
+  await installing(s.kernel);
+  change(s);
+  finish();
+  await pending;
+  return s;
+}
+
+/** The packages that the kernel was asked to install. */
+function installs(kernel: FakeKernel): (string | undefined)[] {
+  return kernel.requests
+    .filter(r => isInstall(r.code))
+    .map(r => /DISTRIBUTION = "([^"]+)"/.exec(r.code)?.[1]);
+}
+
+/** The types of the toasts that were shown or updated. */
+function toastTypes(): unknown[] {
+  return [
+    ...emit.mock.calls.map(call => call[1]),
+    ...update.mock.calls.map(call => call[0].type)
+  ];
 }
 
 const emit = jest.mocked(Notification.emit);
@@ -347,7 +503,8 @@ describe('MissingPackageInstaller', () => {
       } as unknown as INotebookTracker;
       const installer = new MissingPackageInstaller({
         tracker,
-        trans: nullTranslator.load('jupyterlab')
+        trans: nullTranslator.load('jupyterlab'),
+        runs: new RunLog()
       });
       for (const panel of panels) {
         await run(installer, panel.content, missing('seaborn'));
@@ -487,6 +644,437 @@ describe('MissingPackageInstaller', () => {
         expect.objectContaining({ type: 'error' })
       );
     });
+
+    it('should rerun the cell after installing', async () => {
+      const { start, kernel, cell, reruns } = scenario();
+      await start();
+      expect(reruns).toEqual([cell]);
+      expect(installs(kernel)).toEqual(['seaborn']);
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'success',
+          message: 'Installed seaborn. (analysis.ipynb)'
+        })
+      );
+    });
+
+    it('should rerun again after the next install', async () => {
+      const { start, kernel, reruns } = scenario({
+        outcomes: [failsOn('cv2'), OK]
+      });
+      await start();
+      expect(reruns).toHaveLength(2);
+      expect(installs(kernel)).toEqual(['seaborn', 'opencv-python']);
+    });
+
+    it('should install at most three packages', async () => {
+      const { start, kernel, reruns } = scenario({ outcomes: NEXT_MISSING });
+      await start();
+      expect(reruns).toHaveLength(3);
+      expect(installs(kernel)).toEqual(['seaborn', 'opencv-python', 'pyyaml']);
+    });
+
+    it('should not rerun after a different error', async () => {
+      const { start, kernel, reruns } = scenario({
+        outcomes: [failsWith('KeyError')]
+      });
+      await start();
+      expect(reruns).toHaveLength(1);
+      expect(installs(kernel)).toEqual(['seaborn']);
+    });
+
+    it('should not rerun for an unlisted dependency', async () => {
+      const { start, kernel, reruns } = scenario({
+        outcomes: [failsOn('my_helpers')]
+      });
+      await start();
+      expect(reruns).toHaveLength(1);
+      expect(installs(kernel)).toEqual(['seaborn']);
+    });
+
+    it('should not rerun after a failed install', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { start, reruns } = scenario({
+        handler: standard(installFailed('pip failed', 'ERROR: details'))
+      });
+      await start();
+      expect(reruns).toHaveLength(0);
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          actions: [expect.objectContaining({ label: 'Details' })]
+        })
+      );
+    });
+
+    it('should end when a later install fails', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { start, reruns } = scenario({
+        outcomes: NEXT_MISSING,
+        handler: code => {
+          if (!isInstall(code)) {
+            return checkReply(true, false);
+          }
+          return code.includes('"opencv-python"')
+            ? installFailed('pip failed', 'ERROR: details')
+            : INSTALLED;
+        }
+      });
+      await start();
+      expect(reruns).toHaveLength(1);
+      expect(update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          message: expect.stringContaining('opencv-python')
+        })
+      );
+    });
+
+    it('should end when the module is already there', async () => {
+      const { start, kernel, reruns } = scenario({
+        outcomes: NEXT_MISSING,
+        handler: code =>
+          isInstall(code) ? INSTALLED : checkReply(true, code.includes('"cv2"'))
+      });
+      await start();
+      expect(reruns).toHaveLength(1);
+      expect(installs(kernel)).toEqual(['seaborn']);
+    });
+
+    it('should not rerun for an unlisted name', async () => {
+      const { start, kernel, reruns } = scenario();
+      await start(missing('my_helpers'));
+      expect(kernel.requests).toHaveLength(0);
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun for an unrelated error', async () => {
+      const { start, kernel, reruns } = scenario();
+      await start({ errorName: 'KeyError', errorValue: "'x'" });
+      expect(kernel.requests).toHaveLength(0);
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun outside a venv', async () => {
+      const { start, kernel, reruns } = scenario({
+        handler: () => checkReply(false, false)
+      });
+      await start();
+      expect(installs(kernel)).toEqual([]);
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun when the module is found', async () => {
+      const { start, reruns } = scenario({
+        handler: () => checkReply(true, true)
+      });
+      await start();
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun a successful run', async () => {
+      const { start, reruns } = scenario();
+      await start(missing('seaborn'), true);
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun in a non-Python kernel', async () => {
+      const { start, reruns } = scenario({ language: 'julia' });
+      await start();
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should only install without run details', async () => {
+      const { installer, kernel, content, cell, reruns } = scenario();
+      await installer.handle({
+        notebook: content as unknown as Notebook,
+        cell: cell as unknown as Cell,
+        success: false,
+        error: missing('seaborn')
+      });
+      expect(installs(kernel)).toEqual(['seaborn']);
+      expect(reruns).toHaveLength(0);
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('Run the cell again')
+        })
+      );
+    });
+
+    it('should rerun a moved cell', async () => {
+      const moved = fakeCell();
+      const { reruns } = await whileInstalling(s => {
+        s.content.widgets = [moved];
+      });
+      expect(reruns).toEqual([moved, moved, moved]);
+    });
+
+    it('should start over on the next run', async () => {
+      const { start, reruns } = scenario({
+        outcomes: [...NEXT_MISSING, ...NEXT_MISSING]
+      });
+      await start();
+      await start();
+      expect(reruns).toHaveLength(6);
+    });
+
+    it('should not install after a stopped check', async () => {
+      const { start, kernel, reruns } = scenario({
+        handler: () => ({
+          status: 'error',
+          stdout: '',
+          ename: 'KeyboardInterrupt'
+        })
+      });
+      await start();
+      expect(kernel.requests).toHaveLength(1);
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun after a stopped install', async () => {
+      const { start, reruns } = scenario({
+        handler: standard({
+          status: 'error',
+          stdout: '',
+          ename: 'KeyboardInterrupt'
+        })
+      });
+      await start();
+      expect(reruns).toHaveLength(0);
+      expect(dismiss).toHaveBeenCalledWith('toast-1');
+    });
+
+    it('should end on KeyboardInterrupt', async () => {
+      const { start, reruns } = scenario({
+        outcomes: [failsWith('KeyboardInterrupt')]
+      });
+      await start();
+      expect(reruns).toHaveLength(1);
+    });
+
+    it('should end on an aborted rerun', async () => {
+      const { start, reruns } = scenario({ outcomes: [failsWith()] });
+      await start();
+      expect(reruns).toHaveLength(1);
+    });
+
+    it('should end when the cell did not run', async () => {
+      const { start, reruns } = scenario({ outcomes: [null] });
+      await start();
+      expect(reruns).toHaveLength(1);
+      await start();
+      expect(reruns).toHaveLength(2);
+    });
+
+    it('should not rerun after a restart', async () => {
+      for (const status of ['restarting', 'autorestarting']) {
+        const { reruns } = await whileInstalling(s => {
+          s.kernel.statusChanged.emit(status);
+        });
+        expect(reruns).toHaveLength(0);
+      }
+    });
+
+    it('should not rerun on another kernel', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.panel.sessionContext.session = {
+          kernel: fakeKernel('python3', standard())
+        };
+      });
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun a changed cell', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.cell.source = 'import seaborn as sns';
+      });
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun a deleted cell', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.content.widgets = [];
+      });
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun a cell made Markdown', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.cell.model.type = 'markdown';
+      });
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should end when the cell is run again', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.schedule();
+      });
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun while input is pending', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.panel.sessionContext.pendingInput = true;
+      });
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun in a closed notebook', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.panel.isDisposed = true;
+      });
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should not rerun a run that was already replaced', async () => {
+      const { start, schedule, reruns } = scenario();
+      await start(missing('seaborn'), false, schedule);
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should lock the cell while installing and rerunning', async () => {
+      const { handler, finish } = heldInstall();
+      let lockedInRerun = false;
+      const s = scenario({
+        handler,
+        outcomes: [
+          () => {
+            lockedInRerun = s.cell.viewOnly;
+            return OK;
+          }
+        ]
+      });
+      const pending = s.start();
+      await installing(s.kernel);
+      expect(s.cell.viewOnly).toBe(true);
+      finish();
+      await pending;
+      expect(lockedInRerun).toBe(true);
+    });
+
+    it('should lock a moved cell again', async () => {
+      const moved = fakeCell();
+      const { handler, finish } = heldInstall();
+      let lockedInRerun = false;
+      const s = scenario({
+        handler,
+        outcomes: [
+          () => {
+            lockedInRerun = moved.viewOnly;
+            return OK;
+          }
+        ]
+      });
+      const pending = s.start();
+      await installing(s.kernel);
+      s.content.widgets = [moved];
+      finish();
+      await pending;
+      expect(lockedInRerun).toBe(true);
+      expect(moved.viewOnly).toBe(false);
+    });
+
+    it('should keep a cell locked when it is moved', async () => {
+      const moved = fakeCell();
+      const { handler, finish } = heldInstall();
+      const s = scenario({ handler });
+      const pending = s.start();
+      await installing(s.kernel);
+      s.content.widgets = [moved];
+      s.cellsChanged.emit();
+      expect(moved.viewOnly).toBe(true);
+      finish();
+      await pending;
+      expect(moved.viewOnly).toBe(false);
+    });
+
+    it('should unlock after the rerun', async () => {
+      const { start, cell } = scenario();
+      await start();
+      expect(cell.viewOnly).toBe(false);
+    });
+
+    it('should unlock after a failed install', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { start, cell } = scenario({
+        handler: standard(installFailed('pip failed', 'ERROR: details'))
+      });
+      await start();
+      expect(cell.viewOnly).toBe(false);
+    });
+
+    it('should unlock on restart', async () => {
+      const { handler, finish } = heldInstall();
+      const { start, kernel, cell } = scenario({ handler });
+      const pending = start();
+      await installing(kernel);
+      kernel.statusChanged.emit('restarting');
+      expect(cell.viewOnly).toBe(false);
+      finish();
+      await pending;
+    });
+
+    it('should not lock when nothing installs', async () => {
+      const seen: boolean[] = [];
+      const s = scenario({
+        handler: () => {
+          seen.push(s.cell.viewOnly);
+          return checkReply(false, false);
+        }
+      });
+      await s.start();
+      expect([...seen, s.cell.viewOnly]).toEqual([false, false]);
+    });
+
+    it('should keep a view-only notebook locked', async () => {
+      const { start, content, cell } = scenario();
+      content.viewOnly = true;
+      await start();
+      expect(cell.viewOnly).toBe(true);
+    });
+  });
+
+  describe('#stop()', () => {
+    it('should ignore Stop in another notebook', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.installer.stop('other');
+      });
+      expect(reruns).toHaveLength(3);
+    });
+
+    it('should not rerun after Stop between steps', async () => {
+      const { reruns } = await whileInstalling(s => {
+        s.installer.stop('panel-1');
+      });
+      expect(reruns).toHaveLength(0);
+      expect(toastTypes()).not.toContain('error');
+    });
+
+    it('should end on Stop during a rerun', async () => {
+      const s = scenario({
+        outcomes: [
+          () => {
+            s.installer.stop('panel-1');
+            return failsOn('cv2');
+          }
+        ]
+      });
+      await s.start();
+      expect(s.reruns).toHaveLength(1);
+      expect(installs(s.kernel)).toEqual(['seaborn']);
+    });
+
+    it('should unlock on Stop at once', async () => {
+      const { handler, finish } = heldInstall();
+      const { start, kernel, cell, installer } = scenario({ handler });
+      const pending = start();
+      await installing(kernel);
+      expect(cell.viewOnly).toBe(true);
+      installer.stop('panel-1');
+      expect(cell.viewOnly).toBe(false);
+      finish();
+      await pending;
+    });
   });
 
   describe('#handle() across notebooks and runs', () => {
@@ -513,7 +1101,8 @@ describe('MissingPackageInstaller', () => {
       } as unknown as INotebookTracker;
       const installer = new MissingPackageInstaller({
         tracker,
-        trans: nullTranslator.load('jupyterlab')
+        trans: nullTranslator.load('jupyterlab'),
+        runs: new RunLog()
       });
       await run(installer, notebookA, missing('seaborn'));
       expect(kernelA.requests).toHaveLength(2);
