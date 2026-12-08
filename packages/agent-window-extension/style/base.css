@@ -295,6 +295,11 @@
   animation: jp-AgentWindow-fadeIn var(--aw-med) ease-out backwards;
 }
 
+/* a child with hidden overflow, such as the decision card, would shrink away */
+.jp-AgentWindow-messages > * {
+  flex-shrink: 0;
+}
+
 .jp-AgentWindow-messages[data-switching='true'] {
   opacity: 0.35;
 }
