@@ -7,3 +7,5 @@ Only the names in `RECOGNISED` (`src/packagenames.ts`) are installed. The check 
 After a successful install the cell runs again by itself. If that run fails on another recognised package, it is installed too, up to 3 reruns in total. Any other error, or a failed install, ends it.
 
 The cell cannot be edited while this happens. Stop (interrupt) or restarting the kernel cancels the reruns and unlocks it.
+
+Another extension that ran a cell can wait for the outcome with the `missing-package:wait` command, given `widgetId` (the notebook panel) and `cellId`. It resolves `true` when the installer gave up on a missing package: the install failed, the kernel is not in a venv, or the reruns ran out. Otherwise it resolves `false`. It never starts an install.

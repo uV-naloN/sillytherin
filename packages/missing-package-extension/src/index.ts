@@ -9,7 +9,14 @@ import type { JupyterFrontEndPlugin } from '@jupyterlab/application';
 import { INotebookTracker, NotebookActions } from '@jupyterlab/notebook';
 import { ITranslator } from '@jupyterlab/translation';
 import type { MissingPackageInstaller } from './missingpackages';
-import { interruptedPanel, RunLog } from './runs';
+import {
+  interruptedPanel,
+  RunLog,
+  startHandling,
+  waitForInstall
+} from './runs';
+
+const WAIT_COMMAND = 'missing-package:wait';
 
 /**
  * Installs a missing recognised package when a notebook cell imports it.
@@ -32,11 +39,38 @@ const plugin: JupyterFrontEndPlugin<void> = {
         return;
       }
       // Loaded on the first failed run, not at start-up.
-      installer ??= import('./missingpackages').then(
+      const loaded = (installer ??= import('./missingpackages').then(
         ({ MissingPackageInstaller }) =>
           new MissingPackageInstaller({ tracker, trans, runs })
+      ));
+      startHandling(runs, args, () =>
+        loaded.then(handler => handler.handle(args, failure.run))
       );
-      void installer.then(handler => handler.handle(args, failure.run));
+    });
+    app.commands.addCommand(WAIT_COMMAND, {
+      label: trans.__('Wait for a Missing Package Install'),
+      describedBy: {
+        args: {
+          type: 'object',
+          required: ['widgetId', 'cellId'],
+          properties: {
+            widgetId: {
+              type: 'string',
+              description: trans.__('The id of the notebook panel')
+            },
+            cellId: {
+              type: 'string',
+              description: trans.__('The id of the failed cell')
+            }
+          }
+        }
+      },
+      execute: args =>
+        waitForInstall(
+          runs,
+          id => tracker.find(panel => panel.id === id)?.content,
+          args
+        )
     });
     app.commands.commandExecuted.connect((_, command) => {
       const panelId = interruptedPanel(

@@ -18,14 +18,19 @@ REQUEST_ID_BYTES = 9
 DEFAULT_TIMEOUT_SECONDS = (
     180  # a cell may run for a while; a page that does not answer at all is given up on
 )
+RUN_TIMEOUT_SECONDS = 1800  # a cell may first need a large package
 
 
 class PageBridge:
     def __init__(
-        self, outbox: ChatOutbox, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+        self,
+        outbox: ChatOutbox,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        run_timeout_seconds: float = RUN_TIMEOUT_SECONDS,
     ) -> None:
         self._outbox = outbox
         self._timeout = timeout_seconds
+        self._run_timeout = run_timeout_seconds
         self._waiting: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     async def call(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -42,8 +47,9 @@ class PageBridge:
                 raise WorkspaceError(
                     ErrorCode.NOT_FOUND, "JupyterLab is not connected to the agent."
                 )
+            limit = self._timeout if op == "read" else self._run_timeout
             try:
-                return await asyncio.wait_for(future, self._timeout)
+                return await asyncio.wait_for(future, limit)
             except TimeoutError:
                 raise WorkspaceError(
                     ErrorCode.NOT_FOUND, "JupyterLab did not answer in time."

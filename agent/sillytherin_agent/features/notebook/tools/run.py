@@ -159,8 +159,9 @@ async def notebook_run(
     After a runtime error, read current state and use notebook_edit on that failed cell instead of adding a duplicate.
     Retry only repeatable steps with no persistent or unknown effects; never replay a file write,
     database change or uncertain helper automatically.
-    Failed cells remain in the notebook. If state is unavailable or a package is missing, report the blocker;
-    do not install packages or replay earlier cells.
+    Failed cells remain in the notebook. Do not write install commands unless the user asks for one, and never
+    replay earlier cells. In JupyterLab the app installs recognised packages and reruns the cell itself, so use the
+    output you get. If state is unavailable or a package is still missing, report the blocker.
     """
     services = runtime.context
     risk_reasons = risk.check(code)

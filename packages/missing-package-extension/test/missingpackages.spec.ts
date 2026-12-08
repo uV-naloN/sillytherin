@@ -1032,6 +1032,77 @@ describe('MissingPackageInstaller', () => {
       await start();
       expect(cell.viewOnly).toBe(true);
     });
+
+    it('should not give up after a fix', async () => {
+      const { start } = scenario();
+      await expect(start()).resolves.toBe(false);
+    });
+
+    it('should give up on a failed install', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { start, reruns } = scenario({
+        handler: standard(installFailed('pip failed', 'ERROR: details'))
+      });
+      await expect(start()).resolves.toBe(true);
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should give up without a venv', async () => {
+      const { start, kernel } = scenario({
+        handler: () => checkReply(false, false)
+      });
+      await expect(start()).resolves.toBe(true);
+      expect(installs(kernel)).toEqual([]);
+    });
+
+    it('should give up after three reruns', async () => {
+      const { start, kernel } = scenario({ outcomes: NEXT_MISSING });
+      await expect(start()).resolves.toBe(true);
+      expect(installs(kernel)).toHaveLength(3);
+    });
+
+    it('should not give up on a different error', async () => {
+      const { start } = scenario({ outcomes: [failsWith('KeyError')] });
+      await expect(start()).resolves.toBe(false);
+    });
+
+    it('should not give up on an unrecognised name', async () => {
+      const { start, kernel } = scenario();
+      await expect(start(missing('nothere'))).resolves.toBe(false);
+      expect(kernel.requests).toHaveLength(0);
+    });
+
+    it('should not give up on an interrupted install', async () => {
+      const { start } = scenario({
+        handler: standard({
+          status: 'error',
+          stdout: '',
+          ename: 'KeyboardInterrupt'
+        })
+      });
+      await expect(start()).resolves.toBe(false);
+    });
+
+    it('should not give up when the rerun is not allowed', async () => {
+      const { handler, finish } = heldInstall();
+      const s = scenario({ handler });
+      const pending = s.start();
+      await installing(s.kernel);
+      s.cell.source = 'import seaborn as sns';
+      finish();
+      await expect(pending).resolves.toBe(false);
+    });
+
+    it('should not give up on an install under way', async () => {
+      const { handler, finish } = heldInstall();
+      const s = scenario({ handler });
+      const first = s.start();
+      await installing(s.kernel);
+      await expect(s.start()).resolves.toBe(false);
+      finish();
+      await first;
+      expect(installs(s.kernel)).toEqual(['seaborn']);
+    });
   });
 
   describe('#stop()', () => {
