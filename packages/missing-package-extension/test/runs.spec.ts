@@ -3,7 +3,12 @@
 
 import type { Cell } from '@jupyterlab/cells';
 import type { Notebook } from '@jupyterlab/notebook';
-import { interruptedPanel, RunLog } from '../src/runs';
+import {
+  interruptedPanel,
+  RunLog,
+  startHandling,
+  waitForInstall
+} from '../src/runs';
 
 function fakeCell(source = 'import seaborn') {
   const cell = {
@@ -105,5 +110,78 @@ describe('#interruptedPanel()', () => {
     expect(
       interruptedPanel({ id: 'notebook:run-cell', args: {} }, 'b')
     ).toBeNull();
+  });
+});
+
+describe('#waitForInstall()', () => {
+  /** A failed run of one cell, whose handling is `start`. */
+  function failed(start: () => Promise<boolean> = async () => true) {
+    const runs = new RunLog();
+    const notebook = {} as Notebook;
+    const cell = fakeCell() as unknown as Cell;
+    startHandling(runs, { notebook, cell, success: false }, start);
+    const find = (id: string) => (id === 'panel-1' ? notebook : undefined);
+    const wait = (args: Record<string, unknown> = {}) =>
+      waitForInstall(runs, find, {
+        widgetId: 'panel-1',
+        cellId: 'c1',
+        ...args
+      });
+    return { wait };
+  }
+
+  it('should return the verdict in the same tick', async () => {
+    const { wait } = failed();
+    await expect(wait()).resolves.toBe(true);
+  });
+
+  it('should wait until handling ends', async () => {
+    let finish: (gaveUp: boolean) => void = () => undefined;
+    const { wait } = failed(
+      () =>
+        new Promise<boolean>(resolve => {
+          finish = resolve;
+        })
+    );
+    const settled = jest.fn();
+    const pending = wait().then(settled);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+    finish(true);
+    await pending;
+    expect(settled).toHaveBeenCalledWith(true);
+  });
+
+  it('should return a verdict of false', async () => {
+    const { wait } = failed(async () => false);
+    await expect(wait()).resolves.toBe(false);
+  });
+
+  it('should return false for an unknown cell', async () => {
+    const { wait } = failed();
+    await expect(wait({ cellId: 'other' })).resolves.toBe(false);
+  });
+
+  it('should give a verdict only once', async () => {
+    const { wait } = failed();
+    await wait();
+    await expect(wait()).resolves.toBe(false);
+  });
+
+  it('should not reject when handling failed', async () => {
+    const error = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const { wait } = failed(() => Promise.reject(new Error('no chunk')));
+    await expect(wait()).resolves.toBe(false);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('should return false for bad arguments', async () => {
+    const { wait } = failed();
+    await expect(wait({ widgetId: 'panel-2' })).resolves.toBe(false);
+    await expect(wait({ cellId: undefined })).resolves.toBe(false);
+    await expect(wait()).resolves.toBe(true);
   });
 });

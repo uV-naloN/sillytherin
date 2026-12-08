@@ -18,6 +18,7 @@ from sillytherin_agent.features.notebook.clients import KernelRegistry, kernels
 from sillytherin_agent.features.notebook.models import NotebookBindings, RunResult
 from sillytherin_agent.features.notebook.schemas import NotebookProps
 from sillytherin_agent.features.notebook.service import NotebookService
+from sillytherin_agent.features.notebook.service.page_notebook import PageNotebook
 from sillytherin_agent.features.notebook.tools import read as notebook_read
 from sillytherin_agent.features.notebook.tools import run as notebook_run
 from sillytherin_agent.features.projects import service as project_service
@@ -1195,3 +1196,55 @@ def test_bound_notebook_read_uses_the_configured_service() -> None:
     assert result.content == "Configured notebook"
     configured_notebook.read_for_model.assert_awaited_once_with("analysis")
     default_notebook.read_for_model.assert_not_called()
+
+
+def page_run(code: str, approve: Approver) -> tuple[str, list]:
+    """One `notebook_run` on the JupyterLab notebook, where every run asks first."""
+    calls = []
+
+    async def call(op, args):
+        calls.append((op, args))
+        return {
+            "status": "done",
+            "execution_count": 1,
+            "cell_id": "c1",
+            "version": 2,
+            "outputs": [{"kind": "stdout", "text": "plotted"}],
+        }
+
+    services = fake_services(
+        notebook=PageNotebook(call), approve_run=approve, approve_every_run=True
+    )
+    message = run(call_tool(notebook_run.notebook_run, {"code": code}, services))
+    return message.content, calls
+
+
+def test_approved_cell_asks_once():
+    approve = Approver(True)
+    content, calls = page_run("import seaborn", approve)
+    assert len(approve.asked) == 1 and len(calls) == 1
+    assert content == "[cell 1] out: plotted\nCell id: c1; notebook version: 2"
+
+
+def test_description_leaves_installs_to_the_app():
+    description = " ".join(notebook_run.notebook_run.description.split())
+    assert "Do not write install commands unless the user asks for one" in description
+    assert "the app installs recognised packages and reruns the cell" in description
+    assert "do not install packages" not in description
+
+
+def test_skipped_cell_never_reaches_the_page():
+    content, calls = page_run("import seaborn", Approver(False))
+    assert content == notebook_run.DECLINED and calls == []
+
+
+def test_pip_magic_still_asks():
+    approve = Approver(False)
+    _, calls = page_run("%pip install requests", approve)
+    assert notebook_rules.INSTALLS in approve.asked[0] and calls == []
+
+
+def test_pip_shell_command_still_asks():
+    approve = Approver(False)
+    _, calls = page_run("!pip install requests", approve)
+    assert notebook_rules.INSTALLS in approve.asked[0] and calls == []
