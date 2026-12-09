@@ -11,12 +11,14 @@ import { ITranslator } from '@jupyterlab/translation';
 import type { MissingPackageInstaller } from './missingpackages';
 import {
   interruptedPanel,
+  markInstallOnly,
   RunLog,
   startHandling,
   waitForInstall
 } from './runs';
 
 const WAIT_COMMAND = 'missing-package:wait';
+const INSTALL_ONLY_COMMAND = 'missing-package:install-only';
 
 /**
  * Installs a missing recognised package when a notebook cell imports it.
@@ -67,6 +69,35 @@ const plugin: JupyterFrontEndPlugin<void> = {
       },
       execute: args =>
         waitForInstall(
+          runs,
+          id => tracker.find(panel => panel.id === id)?.content,
+          args
+        )
+    });
+    app.commands.addCommand(INSTALL_ONLY_COMMAND, {
+      label: trans.__('Install a Missing Package Without Rerunning'),
+      describedBy: {
+        args: {
+          type: 'object',
+          required: ['widgetId', 'cellId', 'on'],
+          properties: {
+            widgetId: {
+              type: 'string',
+              description: trans.__('The id of the notebook panel')
+            },
+            cellId: {
+              type: 'string',
+              description: trans.__('The id of the cell about to run')
+            },
+            on: {
+              type: 'boolean',
+              description: trans.__('Whether to add or remove the mark')
+            }
+          }
+        }
+      },
+      execute: args =>
+        markInstallOnly(
           runs,
           id => tracker.find(panel => panel.id === id)?.content,
           args

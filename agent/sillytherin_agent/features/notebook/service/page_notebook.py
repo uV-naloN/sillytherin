@@ -5,10 +5,11 @@ call is a request to the page, which edits and runs the cell in the user's own n
 reads has the same shape as for the built-in notebook; the kernel, its files and its sandbox are the user's.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from sillytherin_agent import config
+from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.service.model_context import (
     MODEL_CELL_OUTPUT_MAX_CHARS,
     MODEL_OUTPUT_MAX_CHARS,
@@ -30,6 +31,7 @@ RUN_LABELS = {
 }
 NO_BINDINGS_NOTE = "Live bindings: not shown for the JupyterLab notebook; read earlier cells for names."
 INSTALL_FAILED_LINE = "JupyterLab could not fix the missing package automatically. Do not install it yourself; tell the user."
+RERUN_NEEDED_LINE = "The missing package was installed, but this cell was not run again. Code check: {findings}. Do not run it again yourself; tell the user what the check found and ask them to run the cell."
 
 
 def outputs_text(outputs: list[dict[str, Any]]) -> str:
@@ -56,15 +58,19 @@ def render_page_cell(cell: dict[str, Any], version: int) -> str:
     return f"[cell{f', run {count}' if count else ', not run'}]\n{source}{shown}\n[id={cell.get('id')} version={version} {status}]"
 
 
-def render_page_run(result: dict[str, Any]) -> str:
+def render_page_run(result: dict[str, Any], findings: Sequence[str] = ()) -> str:
     status = result.get("status", "done")
     label = RUN_LABELS.get(status, "out")
     metadata = (
         f"\nCell id: {result.get('cell_id')}; notebook version: {result.get('version')}"
     )
     text = outputs_text(result.get("outputs", [])) or "(no output)"
-    # The page is not trusted to word this: only the exact flag adds our own line.
-    note = f"{INSTALL_FAILED_LINE}\n" if result.get("install_failed") is True else ""
+    # The page is not trusted to word these: only an exact flag adds our own line.
+    note = ""
+    if result.get("install_failed") is True:
+        note = f"{INSTALL_FAILED_LINE}\n"
+    elif result.get("rerun_needed") is True and findings:
+        note = f"{RERUN_NEEDED_LINE.format(findings='; '.join(findings))}\n"
     body = trim(
         f"[cell {result.get('execution_count')}] {label}: {text}",
         MODEL_OUTPUT_MAX_CHARS
@@ -104,7 +110,9 @@ class PageNotebook:
     async def run_for_model(
         self, project_id: str, code: str
     ) -> str | NotebookRunOutcome:
-        return render_page_run(await self._call("run", {"code": code}))
+        findings = notebook_rules.rerun_reasons(code)
+        answer = await self._call("run", {"code": code, "rerun": not findings})
+        return render_page_run(answer, findings)
 
     async def edit_failed_cell_for_model(
         self, project_id: str, cell_id: str, source: str, version: int
@@ -113,8 +121,7 @@ class PageNotebook:
             raise WorkspaceError(
                 ErrorCode.STALE, "Notebook changed, read it again before correcting."
             )
-        return render_page_run(
-            await self._call(
-                "edit", {"cell_id": cell_id, "source": source, "version": version}
-            )
-        )
+        findings = notebook_rules.rerun_reasons(source)
+        arguments = {"cell_id": cell_id, "source": source, "version": version}
+        answer = await self._call("edit", {**arguments, "rerun": not findings})
+        return render_page_run(answer, findings)

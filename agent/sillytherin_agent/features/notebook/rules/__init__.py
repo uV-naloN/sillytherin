@@ -22,6 +22,7 @@ from sillytherin_agent.features.notebook.rules.cells import (
     update_cell,
 )
 from sillytherin_agent.features.notebook.rules.code_check import (
+    CHANGES_DATABASE,
     DELETES,
     HIDDEN_CODE,
     INSTALLS,
@@ -30,14 +31,17 @@ from sillytherin_agent.features.notebook.rules.code_check import (
     SENDS_DATA,
     SHELL,
     UNPARSEABLE,
+    WRITES_FILES,
     WRITES_OUTSIDE,
     check,
+    rerun_reasons,
 )
 from sillytherin_agent.features.notebook.rules.repeatable import (
     require_repeatable_correction,
 )
 
 __all__ = [
+    "CHANGES_DATABASE",
     "DELETES",
     "HIDDEN_CODE",
     "INSTALLS",
@@ -47,6 +51,7 @@ __all__ = [
     "SENDS_DATA",
     "SHELL",
     "UNPARSEABLE",
+    "WRITES_FILES",
     "WRITES_OUTSIDE",
     "Direction",
     "add_cell",
@@ -65,5 +70,6 @@ __all__ = [
     "record_kernel_generation",
     "reorder_cell",
     "require_repeatable_correction",
+    "rerun_reasons",
     "update_cell",
 ]

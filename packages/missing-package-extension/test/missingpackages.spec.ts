@@ -1035,7 +1035,7 @@ describe('MissingPackageInstaller', () => {
 
     it('should not give up after a fix', async () => {
       const { start } = scenario();
-      await expect(start()).resolves.toBe(false);
+      await expect(start()).resolves.toBe('none');
     });
 
     it('should give up on a failed install', async () => {
@@ -1043,7 +1043,7 @@ describe('MissingPackageInstaller', () => {
       const { start, reruns } = scenario({
         handler: standard(installFailed('pip failed', 'ERROR: details'))
       });
-      await expect(start()).resolves.toBe(true);
+      await expect(start()).resolves.toBe('gaveUp');
       expect(reruns).toHaveLength(0);
     });
 
@@ -1051,24 +1051,24 @@ describe('MissingPackageInstaller', () => {
       const { start, kernel } = scenario({
         handler: () => checkReply(false, false)
       });
-      await expect(start()).resolves.toBe(true);
+      await expect(start()).resolves.toBe('gaveUp');
       expect(installs(kernel)).toEqual([]);
     });
 
     it('should give up after three reruns', async () => {
       const { start, kernel } = scenario({ outcomes: NEXT_MISSING });
-      await expect(start()).resolves.toBe(true);
+      await expect(start()).resolves.toBe('gaveUp');
       expect(installs(kernel)).toHaveLength(3);
     });
 
     it('should not give up on a different error', async () => {
       const { start } = scenario({ outcomes: [failsWith('KeyError')] });
-      await expect(start()).resolves.toBe(false);
+      await expect(start()).resolves.toBe('none');
     });
 
     it('should not give up on an unrecognised name', async () => {
       const { start, kernel } = scenario();
-      await expect(start(missing('nothere'))).resolves.toBe(false);
+      await expect(start(missing('nothere'))).resolves.toBe('none');
       expect(kernel.requests).toHaveLength(0);
     });
 
@@ -1080,7 +1080,7 @@ describe('MissingPackageInstaller', () => {
           ename: 'KeyboardInterrupt'
         })
       });
-      await expect(start()).resolves.toBe(false);
+      await expect(start()).resolves.toBe('none');
     });
 
     it('should not give up when the rerun is not allowed', async () => {
@@ -1090,7 +1090,7 @@ describe('MissingPackageInstaller', () => {
       await installing(s.kernel);
       s.cell.source = 'import seaborn as sns';
       finish();
-      await expect(pending).resolves.toBe(false);
+      await expect(pending).resolves.toBe('none');
     });
 
     it('should not give up on an install under way', async () => {
@@ -1098,10 +1098,73 @@ describe('MissingPackageInstaller', () => {
       const s = scenario({ handler });
       const first = s.start();
       await installing(s.kernel);
-      await expect(s.start()).resolves.toBe(false);
+      await expect(s.start()).resolves.toBe('none');
       finish();
       await first;
       expect(installs(s.kernel)).toEqual(['seaborn']);
+    });
+
+    /** A failed run that was marked, so that it is not repeated. */
+    function installOnly(options: Parameters<typeof scenario>[0] = {}) {
+      const s = scenario(options);
+      const notebook = s.content as unknown as Notebook;
+      s.runs.markInstallOnly(notebook, s.cell.model.id, true);
+      return s;
+    }
+
+    it('should install and report no rerun', async () => {
+      const update = jest.mocked(Notification.update);
+      update.mockClear();
+      const { start, kernel, reruns } = installOnly();
+      await expect(start()).resolves.toBe('notRerun');
+      expect(installs(kernel)).toEqual(['seaborn']);
+      expect(reruns).toHaveLength(0);
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('Run the cell again')
+        })
+      );
+    });
+
+    it('should rerun a run that was not marked', async () => {
+      const { start, reruns } = scenario();
+      await expect(start()).resolves.toBe('none');
+      expect(reruns).toHaveLength(1);
+    });
+
+    it('should give up on a failed install-only run', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { start, reruns } = installOnly({
+        handler: standard(installFailed('pip failed', 'ERROR: details'))
+      });
+      await expect(start()).resolves.toBe('gaveUp');
+      expect(reruns).toHaveLength(0);
+    });
+
+    it('should give up on an install-only run, no venv', async () => {
+      const { start, kernel } = installOnly({
+        handler: () => checkReply(false, false)
+      });
+      await expect(start()).resolves.toBe('gaveUp');
+      expect(installs(kernel)).toEqual([]);
+    });
+
+    it('should report nothing for an unrecognised name', async () => {
+      const { start, kernel } = installOnly();
+      await expect(start(missing('nothere'))).resolves.toBe('none');
+      expect(kernel.requests).toHaveLength(0);
+    });
+
+    it('should report nothing for a stopped install', async () => {
+      const { start, reruns } = installOnly({
+        handler: standard({
+          status: 'error',
+          stdout: '',
+          ename: 'KeyboardInterrupt'
+        })
+      });
+      await expect(start()).resolves.toBe('none');
+      expect(reruns).toHaveLength(0);
     });
   });
 

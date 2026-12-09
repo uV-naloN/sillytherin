@@ -29,6 +29,9 @@ export interface INotebookAnswer {
 const OUTPUT_MAX_CHARS = 4000;
 /** Offered by the missing package extension, when it is enabled. */
 const WAIT_COMMAND = 'missing-package:wait';
+const INSTALL_ONLY_COMMAND = 'missing-package:install-only';
+/** What waiting for the installer resolves to. */
+export type Verdict = 'gaveUp' | 'notRerun' | 'none';
 const ANSI_COLOR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -162,7 +165,8 @@ export class NotebookBridge {
 
   private async _execute(
     panel: NotebookPanel,
-    index: number
+    index: number,
+    mayRerun: boolean
   ): Promise<Record<string, unknown>> {
     const notebook = panel.content;
     await panel.sessionContext.ready;
@@ -170,14 +174,39 @@ export class NotebookBridge {
     notebook.deselectAll();
     // By id: the cell can move while it runs or while a package installs.
     const cellId = this._cells(panel)[index].id;
-    await NotebookActions.run(notebook, panel.sessionContext);
+    if (!mayRerun) {
+      await this._markInstallOnly(panel, cellId, true);
+    }
+    try {
+      await NotebookActions.run(notebook, panel.sessionContext);
+    } finally {
+      // A run that never started must not leave the mark for the user's own.
+      if (!mayRerun) {
+        await this._markInstallOnly(panel, cellId, false);
+      }
+    }
     const result = this._result(panel, cellId);
     if (result.status !== 'error') {
       return result;
     }
-    const gaveUp = await this._waitForInstall(panel, cellId);
+    const verdict = await this._waitForInstall(panel, cellId);
     const final = this._result(panel, cellId);
-    return gaveUp ? { ...final, installFailed: true } : final;
+    if (verdict === 'gaveUp') {
+      return { ...final, installFailed: true };
+    }
+    return verdict === 'notRerun' ? { ...final, rerunNeeded: true } : final;
+  }
+
+  /** Whether the next run of this cell may only install. */
+  private async _markInstallOnly(
+    panel: NotebookPanel,
+    cellId: string,
+    on: boolean
+  ): Promise<void> {
+    if (this._commands.hasCommand(INSTALL_ONLY_COMMAND)) {
+      const args = { widgetId: panel.id, cellId, on };
+      await this._commands.execute(INSTALL_ONLY_COMMAND, args);
+    }
   }
 
   /** The cell as it is now. */
@@ -203,23 +232,21 @@ export class NotebookBridge {
     };
   }
 
-  /**
-   * Wait for any install and rerun of a failed cell; `true` if the installer
-   * gave up on a missing package.
-   */
+  /** Wait for any install and rerun of a failed cell. */
   private async _waitForInstall(
     panel: NotebookPanel,
     cellId: string
-  ): Promise<boolean> {
+  ): Promise<Verdict> {
     if (!this._commands.hasCommand(WAIT_COMMAND)) {
-      return false;
+      return 'none';
     }
     try {
       const args = { widgetId: panel.id, cellId };
-      return (await this._commands.execute(WAIT_COMMAND, args)) === true;
+      const verdict: unknown = await this._commands.execute(WAIT_COMMAND, args);
+      return verdict === 'gaveUp' || verdict === 'notRerun' ? verdict : 'none';
     } catch (error) {
       console.warn(error);
-      return false;
+      return 'none';
     }
   }
 
@@ -238,7 +265,7 @@ export class NotebookBridge {
     const cell = this._cells(panel)[index];
     cell.sharedModel.setSource(code);
     cell.sharedModel.setMetadata('sillytherin_agent', true);
-    return this._execute(panel, index);
+    return this._execute(panel, index, args.rerun === true);
   }
 
   private async _edit(
@@ -259,7 +286,7 @@ export class NotebookBridge {
       throw new RequestError('Notes do not run.');
     }
     cell.sharedModel.setSource(String(args.source ?? ''));
-    return this._execute(panel, index);
+    return this._execute(panel, index, args.rerun === true);
   }
 
   private _versions = new WeakMap<INotebookModel, number>();

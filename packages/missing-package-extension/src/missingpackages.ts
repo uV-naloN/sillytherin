@@ -10,7 +10,7 @@ import { Widget } from '@lumino/widgets';
 import { checkCode, installCode, parseCheck, parseInstall } from './kernelcode';
 import { type IRecognisedImport, recognisedImport } from './packagenames';
 import { MAX_RERUNS, rerunCell } from './rerun';
-import type { IExecutedArgs, IRun, RunLog } from './runs';
+import type { IExecutedArgs, IRun, RunLog, Verdict } from './runs';
 
 /**
  * What the installer needs from JupyterLab.
@@ -54,28 +54,32 @@ export class MissingPackageInstaller {
 
   /**
    * Handle one finished run; never rejects. Without `run`, install only.
-   * `true` when a recognised package is still missing and nothing more will be
-   * tried.
+   * `gaveUp` when a recognised package is still missing and nothing more will
+   * be tried.
    */
-  async handle(args: IExecutedArgs, run?: IRun): Promise<boolean> {
+  async handle(args: IExecutedArgs, run?: IRun): Promise<Verdict> {
     if (args.success) {
-      return false;
+      return 'none';
     }
     const found = recognisedImport(args.error);
     if (found === null) {
-      return false;
+      return 'none';
     }
     const panel = this._tracker.find(
       widget => widget.content === args.notebook
     );
     const kernel = panel?.sessionContext.session?.kernel;
     if (!panel || !kernel) {
-      return false;
+      return 'none';
     }
     if (run) {
       return this._repeat(panel, kernel, found, args.cell.model.id, run);
     }
-    return (await this._attempt(panel, kernel, found)) === 'gaveUp';
+    const attempt = await this._attempt(panel, kernel, found);
+    if (attempt === 'installed') {
+      return 'notRerun';
+    }
+    return attempt === 'gaveUp' ? 'gaveUp' : 'none';
   }
 
   /** End the reruns of one notebook and unlock its cells. */
@@ -97,7 +101,7 @@ export class MissingPackageInstaller {
     found: IRecognisedImport,
     cellId: string,
     origin: IRun
-  ): Promise<boolean> {
+  ): Promise<Verdict> {
     const key = `${panel.id}:${cellId}`;
     const chain: IChain = {
       panel,
@@ -134,25 +138,25 @@ export class MissingPackageInstaller {
       for (let count = 0; next && count < MAX_RERUNS; count++) {
         const attempt = await this._attempt(panel, kernel, next, chain);
         if (attempt !== 'installed') {
-          return attempt === 'gaveUp' && !chain.stopped;
+          return attempt === 'gaveUp' && !chain.stopped ? 'gaveUp' : 'none';
         }
         const cell = this._target(chain, kernel);
         if (!cell) {
-          return false;
+          return 'none';
         }
         this._lock(chain, cell);
         const withdraw = this._runs.expect(panel.content, cell, origin);
         const outcome = await this._rerun(panel, cell).finally(withdraw);
         if (!outcome || outcome.success) {
-          return false;
+          return 'none';
         }
         next = recognisedImport(outcome.error);
         if (!this._target(chain, kernel)) {
-          return false;
+          return 'none';
         }
       }
       // Still set only when the reruns ran out.
-      return next !== null;
+      return next === null ? 'none' : 'gaveUp';
     } finally {
       kernel.statusChanged.disconnect(onStatus);
       cells?.changed.disconnect(onCells);

@@ -67,6 +67,13 @@ async def ask_approval(code: str, reasons: list[str]) -> bool:
     return await ask_choice(question, RUN_OR_SKIP, RUN_CHOICE)
 
 
+def card_reasons(code: str, services: NotebookToolContext) -> list[str]:
+    """In the user's own notebook the card also names what stops a rerun."""
+    if getattr(services, "approve_every_run", False):
+        return risk.rerun_reasons(code)
+    return risk.check(code)
+
+
 def compilation_failure_result(error: CellCompilationError) -> tuple[str, str]:
     diagnostic = error.message.splitlines()[0][:200]
     line = f" (line {error.line_number})" if error.line_number is not None else ""
@@ -114,7 +121,7 @@ async def notebook_edit(
     require the user to review and run the cell in the notebook. Never rewrite earlier setup to restore state.
     """
     services = runtime.context
-    risk_reasons = risk.check(code)
+    risk_reasons = card_reasons(code, services)
     needs_user_approval = (
         (risk_reasons and config.settings().risky_code_needs_approval)
         or not config.settings().model_auto_run
@@ -160,11 +167,12 @@ async def notebook_run(
     Retry only repeatable steps with no persistent or unknown effects; never replay a file write,
     database change or uncertain helper automatically.
     Failed cells remain in the notebook. Do not write install commands unless the user asks for one, and never
-    replay earlier cells. In JupyterLab the app installs recognised packages and reruns the cell itself, so use the
-    output you get. If state is unavailable or a package is still missing, report the blocker.
+    replay earlier cells. In JupyterLab the app installs recognised packages and reruns the cell itself unless it
+    changes files or data, so use the output you get. If state is unavailable or a package is still missing,
+    report the blocker.
     """
     services = runtime.context
-    risk_reasons = risk.check(code)
+    risk_reasons = card_reasons(code, services)
     needs_user_approval = (
         (risk_reasons and config.settings().risky_code_needs_approval)
         or not config.settings().model_auto_run
