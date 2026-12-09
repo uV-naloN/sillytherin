@@ -3,7 +3,7 @@
 
 import { type INotebookTracker, NotebookActions } from '@jupyterlab/notebook';
 import type { CommandRegistry } from '@lumino/commands';
-import { NotebookBridge } from '../src/notebookbridge';
+import { NotebookBridge, type Verdict } from '../src/notebookbridge';
 
 jest.mock('@jupyterlab/notebook', () => ({
   NotebookActions: { run: jest.fn(), insertBelow: jest.fn() }
@@ -39,7 +39,9 @@ function setup(
   options: {
     first?: unknown;
     registered?: boolean;
-    wait?: (cell: FakeCell, cells: FakeCell[]) => boolean;
+    wait?: (cell: FakeCell, cells: FakeCell[]) => Verdict;
+    /** What the request says about running the cell again. */
+    rerun?: unknown;
   } = {}
 ) {
   const {
@@ -49,9 +51,12 @@ function setup(
       cell.out = [PRINTED];
       cell.executionCount = 2;
       changed();
-      return false;
+      return 'none' as Verdict;
     }
   } = options;
+  const request = 'rerun' in options ? { rerun: options.rerun } : {};
+  /** The runs and the marks, in order. */
+  const events: string[] = [];
   const cells = [fakeCell('c0')];
   let changed: () => void = () => undefined;
   let ran = cells[0];
@@ -78,12 +83,20 @@ function setup(
     content.activeCellIndex = cells.length - 1;
   });
   jest.mocked(NotebookActions.run).mockImplementation(async () => {
+    events.push('run');
     ran = cells[content.activeCellIndex];
     ran.out = [first];
     changed();
     return first !== MISSING;
   });
-  const execute = jest.fn(async () => wait(ran, cells));
+  const execute = jest.fn(
+    async (id: string, args: { cellId: string; on?: boolean }) => {
+      if (id === 'missing-package:wait') {
+        return wait(ran, cells);
+      }
+      events.push(`${args.on ? 'mark' : 'unmark'} ${args.cellId}`);
+    }
+  );
   const commands = {
     hasCommand: () => registered,
     execute
@@ -92,14 +105,15 @@ function setup(
     { currentWidget: panel } as unknown as INotebookTracker,
     commands
   );
-  const run = () => bridge.handle({ op: 'run', args: { code: 'import x' } });
-  return { bridge, run, execute };
+  const run = () =>
+    bridge.handle({ op: 'run', args: { code: 'import x', ...request } });
+  return { bridge, run, execute, events };
 }
 
 describe('NotebookBridge', () => {
   describe('#handle()', () => {
     it('should answer with the output after the rerun', async () => {
-      const { run, execute } = setup();
+      const { run, execute } = setup({ rerun: true });
       const answer = await run();
       expect(execute).toHaveBeenCalledWith('missing-package:wait', {
         widgetId: 'panel-1',
@@ -115,7 +129,7 @@ describe('NotebookBridge', () => {
     });
 
     it('should do the same for a corrected cell', async () => {
-      const { bridge } = setup();
+      const { bridge } = setup({ rerun: true });
       const answer = await bridge.handle({
         op: 'edit',
         args: { ['cell_id']: 'c0', source: 'import x', version: 1 }
@@ -129,7 +143,7 @@ describe('NotebookBridge', () => {
     });
 
     it('should say when the installer gave up', async () => {
-      const { run } = setup({ wait: () => true });
+      const { run } = setup({ rerun: true, wait: () => 'gaveUp' });
       const answer = await run();
       expect(answer.result).toMatchObject({
         status: 'error',
@@ -138,7 +152,7 @@ describe('NotebookBridge', () => {
     });
 
     it('should answer as before without the installer', async () => {
-      const { run, execute } = setup({ registered: false });
+      const { run, execute } = setup({ rerun: true, registered: false });
       const answer = await run();
       expect(execute).not.toHaveBeenCalled();
       expect(answer.result).toMatchObject({ status: 'error' });
@@ -146,7 +160,7 @@ describe('NotebookBridge', () => {
     });
 
     it('should not wait after a successful run', async () => {
-      const { run, execute } = setup({ first: PRINTED });
+      const { run, execute } = setup({ rerun: true, first: PRINTED });
       const answer = await run();
       expect(answer.result).toMatchObject({ status: 'done' });
       expect(execute).not.toHaveBeenCalled();
@@ -154,6 +168,7 @@ describe('NotebookBridge', () => {
 
     it('should answer as before if the command fails', async () => {
       const { run } = setup({
+        rerun: true,
         wait: () => {
           throw new Error('broken');
         }
@@ -166,10 +181,11 @@ describe('NotebookBridge', () => {
 
     it('should follow a cell that moved', async () => {
       const { run } = setup({
+        rerun: true,
         wait: (cell, cells) => {
           cell.out = [PRINTED];
           cells.reverse();
-          return false;
+          return 'none';
         }
       });
       const answer = await run();
@@ -181,15 +197,84 @@ describe('NotebookBridge', () => {
 
     it('should refuse when the cell was deleted', async () => {
       const { run } = setup({
+        rerun: true,
         wait: (cell, cells) => {
           cells.splice(cells.indexOf(cell), 1);
-          return false;
+          return 'none';
         }
       });
       await expect(run()).resolves.toEqual({
         ok: false,
         error: 'That cell is no longer in the notebook.'
       });
+    });
+
+    it('should mark the cell before running it', async () => {
+      const { run, events } = setup({ rerun: false });
+      await run();
+      expect(events).toEqual(['mark c1', 'run', 'unmark c1']);
+    });
+
+    it('should not mark a run that may repeat', async () => {
+      const { run, events } = setup({ rerun: true });
+      await run();
+      expect(events).toEqual(['run']);
+    });
+
+    it('should remove the mark after the run', async () => {
+      const { run, events } = setup({ rerun: false });
+      jest.mocked(NotebookActions.run).mockRejectedValue(new Error('broken'));
+      await expect(run()).resolves.toMatchObject({ ok: false });
+      expect(events).toEqual(['mark c1', 'unmark c1']);
+    });
+
+    it('should say that the cell needs another run', async () => {
+      const { run } = setup({ rerun: false, wait: () => 'notRerun' });
+      const answer = await run();
+      expect(answer.result).toMatchObject({
+        status: 'error',
+        rerunNeeded: true
+      });
+      expect(answer.result).not.toHaveProperty('installFailed');
+    });
+
+    it('should report giving up, not a needed run', async () => {
+      const { run } = setup({ rerun: false, wait: () => 'gaveUp' });
+      const answer = await run();
+      expect(answer.result).toMatchObject({ installFailed: true });
+      expect(answer.result).not.toHaveProperty('rerunNeeded');
+    });
+
+    it('should mark a corrected cell too', async () => {
+      const { bridge, events } = setup();
+      await bridge.handle({ op: 'read', args: {} });
+      const args: Record<string, unknown> = {
+        source: 'x = 1',
+        version: 1,
+        rerun: false
+      };
+      args['cell_id'] = 'c0';
+      await bridge.handle({ op: 'edit', args });
+      expect(events).toEqual(['mark c0', 'run', 'unmark c0']);
+    });
+
+    it('should mark when the flag is missing', async () => {
+      const { run, events } = setup();
+      await run();
+      expect(events[0]).toBe('mark c1');
+    });
+
+    it('should mark for a flag that is not true', async () => {
+      const { run, events } = setup({ rerun: 'yes' });
+      await run();
+      expect(events[0]).toBe('mark c1');
+    });
+
+    it('should run without the installer', async () => {
+      const { run, execute } = setup({ rerun: false, registered: false });
+      const answer = await run();
+      expect(answer).toMatchObject({ ok: true, result: { status: 'error' } });
+      expect(execute).not.toHaveBeenCalled();
     });
   });
 });

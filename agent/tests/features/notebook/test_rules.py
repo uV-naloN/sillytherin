@@ -4,6 +4,7 @@ import pytest
 
 from sillytherin_agent.features.notebook import rules as risk
 from sillytherin_agent.features.notebook.rules import check
+from sillytherin_agent.shared.errors import WorkspaceError
 
 BASELINE = 'import pandas as pd\ndf = pd.read_csv("data.csv")\ndf.describe()'
 
@@ -150,3 +151,172 @@ def test_alias_import_is_still_caught():
     # Demonstrates: simple renames don't hide calls
     assert risk.SHELL in check('import subprocess as sp\nsp.run(["ls"])')
     assert risk.DELETES in check('from shutil import rmtree as nuke\nnuke("data")')
+
+
+# ---- Rerun check · unit
+# Baseline: Given `risk.rerun_reasons` · When it reads a CSV and draws it
+
+DRAW = 'import seaborn as sns\ndf = pd.read_csv("a.csv")\nsns.histplot(df["x"])\nplt.show()'
+
+
+def after_baseline(line: str) -> list[str]:
+    return risk.rerun_reasons(f"{DRAW}\n{line}")
+
+
+def test_reading_and_drawing_may_rerun():
+    assert risk.rerun_reasons(DRAW) == []
+    assert after_baseline("%matplotlib inline") == []
+
+
+def test_changes_in_memory_may_rerun():
+    assert after_baseline('df = df.drop(columns=["x"])\ndf["y"] = 1') == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'open("a.csv")',
+        'open("a.csv", "rb")',
+        'Path("a.csv").open()',
+        "Image.open(path)",
+        'gzip.open("a.gz", "rt")',
+        'cur.execute("SELECT 1")',
+        'con.sql("select * from t;")',
+        "df.to_json()",
+        "df.to_csv(index=False)",
+        'json.dumps({"a": 1})',
+        'os.makedirs("out", exist_ok=True)',
+        "%%time\nx = 1",
+        "%%timeit -n 1 -r 1\nx = 1",
+    ],
+)
+def test_reads_that_look_like_writes(line):
+    assert risk.rerun_reasons(line) == []
+
+
+def test_risk_check_is_unchanged():
+    assert check('df.to_csv("a.csv")') == []
+
+
+def test_table_export_is_found():
+    assert after_baseline('df.to_csv("a.csv")') == [risk.WRITES_FILES]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'open("a", "w")',
+        'open("a", mode="a")',
+        'open("a", "x")',
+        'open("a", "r+")',
+        'open("a", mode)',
+        'Path("a").open("w")',
+        'Path("a").open(mode)',
+        'gzip.open("a.gz", "wt")',
+        'tarfile.open("a.tgz", "w:gz")',
+        'zipfile.ZipFile("a.zip", "w")',
+    ],
+)
+def test_write_mode_is_found(line):
+    assert risk.rerun_reasons(line) == [risk.WRITES_FILES]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'plt.savefig("a.png")',
+        'np.save("a.npy", x)',
+        'joblib.dump(model, "m.pkl")',
+        "yaml.dump(data, stream=handle)",
+        'Path("a").write_text("x")',
+        'import shutil\nshutil.copy("a", "b")',
+        'frame.write_parquet("a.parquet")',
+        'from urllib.request import urlretrieve\nurlretrieve(url, "a.csv")',
+        'archive.extractall("data")',
+        "df.to_excel(writer)",
+        'df.to_parquet(path="a.parquet")',
+    ],
+)
+def test_writer_calls_are_found(line):
+    assert risk.WRITES_FILES in risk.rerun_reasons(line)
+
+
+def test_delete_is_found():
+    assert risk.DELETES in risk.rerun_reasons('import os\nos.remove("a")')
+
+
+def test_move_is_found():
+    assert risk.MOVES in risk.rerun_reasons('import os\nos.rename("a", "b")')
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'df.to_sql("t", con)',
+        "conn.commit()",
+        'cur.execute("DELETE FROM t")',
+        'con.sql("drop table t")',
+        'collection.insert_one({"a": 1})',
+        'frame.write_database("t", url)',
+    ],
+)
+def test_database_change_is_found(line):
+    assert risk.rerun_reasons(line) == [risk.CHANGES_DATABASE]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cur.execute(query)",
+        'cur.execute(f"SELECT * FROM {table}")',
+        'cur.execute("SELECT 1; DROP TABLE t")',
+        'cur.execute("SELECT * INTO backup FROM t")',
+        "pipeline.execute()",
+    ],
+)
+def test_unreadable_query_is_found(line):
+    assert risk.rerun_reasons(line) == [risk.CHANGES_DATABASE]
+
+
+@pytest.mark.parametrize("code", ["%sql DELETE FROM t", "%%sql\nDELETE FROM t"])
+def test_sql_magic_is_found(code):
+    assert risk.CHANGES_DATABASE in risk.rerun_reasons(code)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "!rm a",
+        "%pip install x",
+        "eval(s)",
+        "import requests\nrequests.post(u)",
+        "def (:",
+    ],
+)
+def test_other_risks_still_ask(code):
+    assert risk.rerun_reasons(code) != []
+
+
+def test_write_inside_a_function_is_found():
+    code = 'def f():\n    df.to_csv("a.csv")'
+    assert risk.rerun_reasons(code) == [risk.WRITES_FILES]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        '%time df.to_csv("a.csv")',
+        "%prun f()",
+        "%%prun\nx = 1",
+        "%store -r df",
+        '%%time df.to_csv("a.csv")\nx = 1',
+        '%%timeit -n 1 df.to_csv("a.csv")\nx = 1',
+    ],
+)
+def test_magic_that_hides_code_is_found(code):
+    assert risk.UNPARSEABLE in risk.rerun_reasons(code)
+
+
+def test_corrections_still_refuse_a_file_write():
+    with pytest.raises(WorkspaceError):
+        risk.require_repeatable_correction("open('f', 'w')", "x = 1")

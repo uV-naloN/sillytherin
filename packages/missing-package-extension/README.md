@@ -8,4 +8,6 @@ After a successful install the cell runs again by itself. If that run fails on a
 
 The cell cannot be edited while this happens. Stop (interrupt) or restarting the kernel cancels the reruns and unlocks it.
 
-Another extension that ran a cell can wait for the outcome with the `missing-package:wait` command, given `widgetId` (the notebook panel) and `cellId`. It resolves `true` when the installer gave up on a missing package: the install failed, the kernel is not in a venv, or the reruns ran out. Otherwise it resolves `false`. It never starts an install.
+Another extension that ran a cell can wait for the outcome with the `missing-package:wait` command, given `widgetId` (the notebook panel) and `cellId`. It resolves `'gaveUp'` when the installer gave up on a missing package: the install failed, the kernel is not in a venv, or the reruns ran out. It resolves `'notRerun'` when a package was installed for a run that must not repeat, and `'none'` otherwise. It never starts an install.
+
+A cell whose run must not repeat is marked first with the `missing-package:install-only` command, given `widgetId`, `cellId` and `on: true`. The next run of that cell installs a missing package but does not run it again. Pass `on: false` after the run to remove a mark that no run took.

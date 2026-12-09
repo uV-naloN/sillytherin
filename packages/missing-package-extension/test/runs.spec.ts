@@ -5,8 +5,10 @@ import type { Cell } from '@jupyterlab/cells';
 import type { Notebook } from '@jupyterlab/notebook';
 import {
   interruptedPanel,
+  markInstallOnly,
   RunLog,
   startHandling,
+  type Verdict,
   waitForInstall
 } from '../src/runs';
 
@@ -115,7 +117,7 @@ describe('#interruptedPanel()', () => {
 
 describe('#waitForInstall()', () => {
   /** A failed run of one cell, whose handling is `start`. */
-  function failed(start: () => Promise<boolean> = async () => true) {
+  function failed(start: () => Promise<Verdict> = async () => 'gaveUp') {
     const runs = new RunLog();
     const notebook = {} as Notebook;
     const cell = fakeCell() as unknown as Cell;
@@ -132,14 +134,14 @@ describe('#waitForInstall()', () => {
 
   it('should return the verdict in the same tick', async () => {
     const { wait } = failed();
-    await expect(wait()).resolves.toBe(true);
+    await expect(wait()).resolves.toBe('gaveUp');
   });
 
   it('should wait until handling ends', async () => {
-    let finish: (gaveUp: boolean) => void = () => undefined;
+    let finish: (verdict: Verdict) => void = () => undefined;
     const { wait } = failed(
       () =>
-        new Promise<boolean>(resolve => {
+        new Promise<Verdict>(resolve => {
           finish = resolve;
         })
     );
@@ -147,25 +149,25 @@ describe('#waitForInstall()', () => {
     const pending = wait().then(settled);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(settled).not.toHaveBeenCalled();
-    finish(true);
+    finish('gaveUp');
     await pending;
-    expect(settled).toHaveBeenCalledWith(true);
+    expect(settled).toHaveBeenCalledWith('gaveUp');
   });
 
-  it('should return a verdict of false', async () => {
-    const { wait } = failed(async () => false);
-    await expect(wait()).resolves.toBe(false);
+  it('should return a verdict that a run is needed', async () => {
+    const { wait } = failed(async () => 'notRerun');
+    await expect(wait()).resolves.toBe('notRerun');
   });
 
-  it('should return false for an unknown cell', async () => {
+  it('should return none for an unknown cell', async () => {
     const { wait } = failed();
-    await expect(wait({ cellId: 'other' })).resolves.toBe(false);
+    await expect(wait({ cellId: 'other' })).resolves.toBe('none');
   });
 
   it('should give a verdict only once', async () => {
     const { wait } = failed();
     await wait();
-    await expect(wait()).resolves.toBe(false);
+    await expect(wait()).resolves.toBe('none');
   });
 
   it('should not reject when handling failed', async () => {
@@ -173,15 +175,70 @@ describe('#waitForInstall()', () => {
       .spyOn(console, 'error')
       .mockImplementation(() => undefined);
     const { wait } = failed(() => Promise.reject(new Error('no chunk')));
-    await expect(wait()).resolves.toBe(false);
+    await expect(wait()).resolves.toBe('none');
     expect(error).toHaveBeenCalled();
     error.mockRestore();
   });
 
-  it('should return false for bad arguments', async () => {
+  it('should return none for bad arguments', async () => {
     const { wait } = failed();
-    await expect(wait({ widgetId: 'panel-2' })).resolves.toBe(false);
-    await expect(wait({ cellId: undefined })).resolves.toBe(false);
-    await expect(wait()).resolves.toBe(true);
+    await expect(wait({ widgetId: 'panel-2' })).resolves.toBe('none');
+    await expect(wait({ cellId: undefined })).resolves.toBe('none');
+    await expect(wait()).resolves.toBe('gaveUp');
+  });
+});
+
+describe('#markInstallOnly()', () => {
+  const MARK = { widgetId: 'panel-1', cellId: 'c1', on: true };
+
+  /** One notebook with a cell that can be marked, run and failed. */
+  function marked(args: Record<string, unknown> = MARK) {
+    const runs = new RunLog();
+    const notebook = {} as Notebook;
+    const cell = fakeCell() as unknown as Cell;
+    const find = (id: string) => (id === 'panel-1' ? notebook : undefined);
+    const mark = (next: Record<string, unknown>) =>
+      markInstallOnly(runs, find, next);
+    mark(args);
+    const run = (target: Cell = cell) => {
+      runs.scheduled(notebook, target);
+      return runs.forFailure({ notebook, cell: target, success: false });
+    };
+    return { mark, run };
+  }
+
+  it('should only install for a marked run', () => {
+    const { run } = marked();
+    expect(run()).toEqual({ run: undefined });
+  });
+
+  it('should rerun the next run of the same cell', () => {
+    const { run } = marked();
+    run();
+    expect(run()?.run).toBeDefined();
+  });
+
+  it('should forget a removed mark', () => {
+    const { mark, run } = marked();
+    mark({ ...MARK, on: false });
+    expect(run()?.run).toBeDefined();
+  });
+
+  it('should not mark another cell', () => {
+    const { run } = marked();
+    const other = fakeCell();
+    other.model.id = 'c2';
+    expect(run(other as unknown as Cell)?.run).toBeDefined();
+  });
+
+  it('should ignore bad arguments', () => {
+    for (const bad of [
+      { ...MARK, widgetId: 'panel-2' },
+      { ...MARK, cellId: undefined },
+      { ...MARK, on: 'yes' }
+    ]) {
+      const { run } = marked(bad);
+      expect(run()?.run).toBeDefined();
+    }
   });
 });

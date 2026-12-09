@@ -1248,3 +1248,40 @@ def test_pip_shell_command_still_asks():
     approve = Approver(False)
     _, calls = page_run("!pip install requests", approve)
     assert notebook_rules.INSTALLS in approve.asked[0] and calls == []
+
+
+# ---- Approval card for a data change · unit
+# Baseline: Given the JupyterLab notebook, where every run asks · When the code writes a file
+
+WRITE = 'df.to_csv("a.csv")'
+
+
+def test_card_lists_a_file_write():
+    approve = Approver(True)
+    page_run(WRITE, approve)
+    assert notebook_rules.WRITES_FILES in approve.asked[0]
+
+
+def test_correction_card_lists_it_too():
+    approve = Approver(False)
+    services = fake_services(approve_run=approve, approve_every_run=True)
+    arguments = {"cell_id": "c1", "code": WRITE, "version": 1}
+    run(call_tool(notebook_run.notebook_edit, arguments, services))
+    assert notebook_rules.WRITES_FILES in approve.asked[0]
+
+
+def test_description_says_when_cells_rerun():
+    description = " ".join(notebook_run.notebook_run.description.split())
+    assert "reruns the cell itself unless it changes files or data" in description
+
+
+def test_app_notebook_does_not_ask_for_a_write():
+    approve = Approver(False)
+    services = fake_services(approve_run=approve)
+    run(call_tool(notebook_run.notebook_run, {"code": WRITE}, services))
+    assert approve.asked == []
+
+
+def test_skipped_write_never_reaches_the_page():
+    content, calls = page_run(WRITE, Approver(False))
+    assert content == notebook_run.DECLINED and calls == []
