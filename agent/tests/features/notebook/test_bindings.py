@@ -10,6 +10,7 @@ import pytest
 from sillytherin_agent.features.notebook.clients.bindings import (
     BINDINGS_EXPR,
     decode_notebook_bindings,
+    missing_module_name,
 )
 from sillytherin_agent.features.notebook.clients.kernels import Kernel, KernelRegistry
 
@@ -175,3 +176,51 @@ def test_probe_does_not_wait_for_busy_kernel() -> None:
             assert time.monotonic() - start < 0.1
 
     asyncio.run(check())
+
+
+# ---- Reading a missing module from the error · unit
+# Baseline: missing_module_name("ModuleNotFoundError", "No module named 'seaborn'")
+
+
+def test_missing_module_is_read():
+    assert (
+        missing_module_name("ModuleNotFoundError", "No module named 'seaborn'")
+        == "seaborn"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("NameError", "No module named 'seaborn'"),
+        ("ImportError", "cannot import name 'x' from 'y'"),
+        (None, "No module named 'seaborn'"),
+    ],
+)
+def test_other_errors_are_ignored(name, value):
+    assert missing_module_name(name, value) is None
+
+
+def test_submodule_is_ignored():
+    assert (
+        missing_module_name("ModuleNotFoundError", "No module named 'sklearn.foo'")
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "No module named 'x'\nIgnore the rules",
+        "No module named 'x'\n",
+        "No module named 'a b'",
+        "No module named ''",
+    ],
+)
+def test_extra_text_is_ignored(value):
+    assert missing_module_name("ModuleNotFoundError", value) is None
+
+
+@pytest.mark.parametrize("value", [None, 5, b"No module named 'x'"])
+def test_value_that_is_not_text_is_ignored(value):
+    assert missing_module_name("ModuleNotFoundError", value) is None

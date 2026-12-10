@@ -26,6 +26,9 @@ EXCLUDED_BINDINGS = {"In", "Out", "exit", "quit", "get_ipython"}
 MISSING_GLOBAL = re.compile(r"name '([A-Za-z_][A-Za-z0-9_]*)' is not defined")
 
 
+MISSING_MODULE = re.compile(r"No module named '([A-Za-z_][A-Za-z0-9_]*)'\Z")
+
+
 BINDINGS_EXPR = (
     "(lambda names: __import__('json').dumps({"
     "'modules': {k: globals()[k].__dict__.get('__name__', '') for k in names[:65] "
@@ -42,6 +45,14 @@ def missing_global_name(error_name: str | None, error_value: object) -> str | No
     if error_name != "NameError" or not isinstance(error_value, str):
         return None
     match = MISSING_GLOBAL.fullmatch(error_value)
+    return match.group(1) if match else None
+
+
+def missing_module_name(error_name: str | None, error_value: object) -> str | None:
+    """The bare top-level module of a `ModuleNotFoundError` message, else None."""
+    if error_name != "ModuleNotFoundError" or not isinstance(error_value, str):
+        return None
+    match = MISSING_MODULE.fullmatch(error_value)
     return match.group(1) if match else None
 
 

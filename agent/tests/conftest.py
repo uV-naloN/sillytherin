@@ -23,8 +23,16 @@ from sillytherin_agent.features.kaggle.clients.my_datasets import MyKaggleDatase
 from sillytherin_agent.features.kaggle.repository import TokenFile
 from sillytherin_agent.features.kaggle.service import KaggleAccountService
 from sillytherin_agent.features.llm_provider.service import LlmProviderService
-from sillytherin_agent.features.notebook.clients.bindings import missing_global_name
-from sillytherin_agent.features.notebook.models import NotebookBindings, RunResult
+from sillytherin_agent.features.notebook.clients.bindings import (
+    missing_global_name,
+    missing_module_name,
+)
+from sillytherin_agent.features.notebook.models import (
+    InstallOutcome,
+    NotebookBindings,
+    RunResult,
+)
+from sillytherin_agent.features.notebook.rules import distribution_for
 from sillytherin_agent.features.notebook.service import NotebookService
 from sillytherin_agent.features.provider_keys.repository import SqlProviderKeys
 from sillytherin_agent.features.provider_keys.service import ProviderKeyService
@@ -56,6 +64,12 @@ class FakeKernels:
         self.compilation_error: Exception | None = None
         self.state = "idle"
         self.kernel_generation = uuid4().hex
+        self.installs: list[str] = []
+        self.install_results: dict[str, InstallOutcome] = {}  # module -> outcome
+        self.script: list[tuple[str, list]] = []  # next runs, before `results`
+        self.on_install = (
+            None  # called during an install: changes the kernel or the cell
+        )
 
     def status(self, project_id):
         return self.state
@@ -66,7 +80,8 @@ class FakeKernels:
     async def execute(self, project_id, code, on_output, files_dir=None):
         self.executed.append(code)
         self.count += 1
-        status, outputs = self.results.get(
+        scripted = self.script.pop(0) if self.script else None
+        status, outputs = scripted or self.results.get(
             code,
             (
                 "done",
@@ -91,6 +106,15 @@ class FakeKernels:
             error.get("ename"),
             self.kernel_generation,
             missing_global_name(error.get("ename"), error.get("evalue")),
+            missing_module_name(error.get("ename"), error.get("evalue")),
+        )
+
+    async def install_package(self, project_id: str, module: str) -> InstallOutcome:
+        self.installs.append(module)
+        if self.on_install is not None:
+            self.on_install(module)
+        return self.install_results.get(
+            module, InstallOutcome(True, distribution_for(module) or module)
         )
 
     async def variables(self, project_id):

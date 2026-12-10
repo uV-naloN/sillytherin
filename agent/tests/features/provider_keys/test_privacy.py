@@ -69,7 +69,10 @@ def test_s4_key_is_not_reachable_from_notebook_code(root, monkeypatch) -> None:
     # Then: no key in the environment; the database outside every mount
     monkeypatch.setenv("OPENROUTER_API_KEY", SECRET)
     mounts = ContainerMounts(
-        root / "p1" / "files", root / ".kernels" / "p1", root / ".dataset-pool"
+        root / "p1" / "files",
+        root / ".kernels" / "p1",
+        root / ".dataset-pool",
+        root / "p1" / "packages",
     )
     arguments = KernelRegistry().run_arguments(
         "rc-kernel-x", "p1", mounts, (1, 2, 3, 4, 5)

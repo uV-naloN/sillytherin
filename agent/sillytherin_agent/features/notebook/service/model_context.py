@@ -3,7 +3,11 @@
 from nbformat import NotebookNode
 
 from sillytherin_agent.features.notebook import rules as notebook_rules
-from sillytherin_agent.features.notebook.models import NotebookBindings, RunResult
+from sillytherin_agent.features.notebook.models import (
+    NotebookBindings,
+    PackageNotes,
+    RunResult,
+)
 from sillytherin_agent.features.notebook.schemas import (
     CellStatus,
 )
@@ -16,6 +20,17 @@ from sillytherin_agent.features.notebook.service.outputs import (
 from sillytherin_agent.features.notebook.service.recovery import dependency_error_hint
 
 MODEL_OUTPUT_MAX_CHARS = 4000
+
+
+INSTALLED_LINE = "Installed {names}."
+
+
+NOT_RERUN_LINE = "Installed {names}, but this cell was not run again. Code check: {findings}. Do not run it again yourself; tell the user what the check found and ask them to run the cell."
+
+
+INSTALL_FAILED_LINE = (
+    "Could not install {package}: {reason}. Do not install it yourself; tell the user."
+)
 
 
 MODEL_CELL_OUTPUT_MAX_CHARS = 2000
@@ -99,6 +114,23 @@ def fit_notebook_context(blocks: list[str], footer: str, max_chars: int) -> str:
     return context if len(context) <= max_chars else footer
 
 
+def package_lines(notes: PackageNotes | None) -> str:
+    """The fixed lines about installs; only server wording, never text from pip or the package."""
+    if notes is None:
+        return ""
+    names = ", ".join(notes.installed)
+    if notes.not_rerun:
+        return (
+            NOT_RERUN_LINE.format(names=names, findings="; ".join(notes.not_rerun))
+            + "\n"
+        )
+    lines = [INSTALLED_LINE.format(names=names)] if notes.installed else []
+    if notes.failed:
+        package, reason = notes.failed
+        lines.append(INSTALL_FAILED_LINE.format(package=package, reason=reason.value))
+    return "".join(f"{line}\n" for line in lines)
+
+
 def render_run_result(result: RunResult, cell_id: str, version: int) -> str:
     text = outputs_as_text([output_props(output) for output in result.outputs])
     label = {
@@ -108,7 +140,7 @@ def render_run_result(result: RunResult, cell_id: str, version: int) -> str:
         "timeout": "timed out",
     }[result.status]
     hint = dependency_error_hint(result)
-    prefix = f"{hint}\n" if hint else ""
+    prefix = package_lines(result.packages) + (f"{hint}\n" if hint else "")
     metadata = f"\nCell id: {cell_id}; notebook version: {version}"
     return (
         prefix

@@ -11,6 +11,7 @@ asyncio event loop (uvicorn on Windows may not use the Proactor loop)."""
 import asyncio
 import hashlib
 import json
+import logging
 import queue
 import secrets
 import shutil
@@ -26,22 +27,38 @@ from nbformat import NotebookNode
 
 from sillytherin_agent import config
 from sillytherin_agent.features.datasets.constants import KERNEL_POOL_ROOT, VIEWS_DIR
-from sillytherin_agent.features.notebook.clients.bindings import missing_global_name
+from sillytherin_agent.features.notebook.clients.bindings import (
+    missing_global_name,
+    missing_module_name,
+)
 from sillytherin_agent.features.notebook.clients.docker_cli import docker, free_ports
+from sillytherin_agent.features.notebook.clients.installs import (
+    INSTALL_TIMEOUT,
+    PACKAGES_MOUNT,
+    install_distribution,
+    refresh_code,
+)
 from sillytherin_agent.features.notebook.clients.output_cap import OutputCap
 from sillytherin_agent.features.notebook.clients.probes import (
     compile_cell_source,
     probe_bindings,
+    run_silent,
 )
 from sillytherin_agent.features.notebook.models import (
     ContainerMounts,
     DockerSettings,
+    InstallOutcome,
     NotebookBindings,
+    Reason,
     RunResult,
     RunStatus,
 )
+from sillytherin_agent.features.notebook.rules.packages import distribution_for
 from sillytherin_agent.features.notebook.schemas import KernelStatus
+from sillytherin_agent.features.projects.constants import PACKAGES_DIR
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
+
+log = logging.getLogger(__name__)
 
 CONTAINER_PREFIX = "rc-kernel-"
 
@@ -62,6 +79,9 @@ START_TIMEOUT = 60  # seconds for the container + kernel to be ready
 
 
 INTERRUPT_GRACE = 10  # seconds to wait for a cell to stop after SIGINT
+
+
+REFRESH_TIMEOUT = 10  # seconds for the silent request that adds a new package's path
 
 
 OnOutput = Callable[[NotebookNode], Awaitable[None]]
@@ -128,6 +148,7 @@ class KernelRegistry:
         self._unavailable = False
         self._reaper: asyncio.Task | None = None
         self.before_start = before_start
+        self.install_timeout = INSTALL_TIMEOUT  # seconds for one pip install
 
     # ---- status ----
 
@@ -199,8 +220,13 @@ class KernelRegistry:
         )
 
         files_dir.mkdir(parents=True, exist_ok=True)
+        packages_dir = files_dir.parent / PACKAGES_DIR
+        packages_dir.mkdir(parents=True, exist_ok=True)
         mounts = ContainerMounts(
-            files_dir.resolve(), conn_dir.resolve(), dataset_view_dir.resolve()
+            files_dir.resolve(),
+            conn_dir.resolve(),
+            dataset_view_dir.resolve(),
+            packages_dir.resolve(),
         )
         result = await docker(
             *self.run_arguments(
@@ -287,6 +313,9 @@ class KernelRegistry:
             # Project links into the pool are relative and land here (datasets/pool.py)
             "--mount",
             f"type=bind,source={mounts.dataset_view_dir},target={KERNEL_POOL_ROOT},readonly",
+            # The project's own installed packages (clients/installs.py)
+            "--mount",
+            f"type=bind,source={mounts.packages_dir},target={PACKAGES_MOUNT}",
             "-w",
             WORK_DIR,
             *published,
@@ -335,6 +364,7 @@ class KernelRegistry:
             outputs: list[NotebookNode] = []
             error_name: str | None = None
             missing_name: str | None = None
+            missing_module: str | None = None
             timed_out = False
             try:
                 msg_id = kernel.client.execute(
@@ -380,6 +410,9 @@ class KernelRegistry:
                             missing_name = missing_global_name(
                                 error_name, msg["content"].get("evalue")
                             )
+                            missing_module = missing_module_name(
+                                error_name, msg["content"].get("evalue")
+                            )
                         out = capper.fit(nbformat.v4.output_from_msg(msg))
                         if out is None:
                             continue
@@ -417,12 +450,35 @@ class KernelRegistry:
                 else:
                     status = "done" if content.get("status") == "ok" else "error"
                 return RunResult(
-                    status, count, outputs, error_name, kernel.generation, missing_name
+                    status,
+                    count,
+                    outputs,
+                    error_name,
+                    kernel.generation,
+                    missing_name,
+                    missing_module,
                 )
             finally:
                 if kernel.state == "busy":
                     kernel.state = "idle"
                 kernel.last_used = time.monotonic()
+
+    async def install_package(self, project_id: str, module: str) -> InstallOutcome:
+        """Look the module up in the recognised list and install it; never raises."""
+        distribution = distribution_for(module)
+        if distribution is None:
+            return InstallOutcome(False, "", Reason.NOT_RECOGNISED)
+        kernel = self._kernels.get(project_id)
+        if kernel is None or kernel.state == "dead":
+            return InstallOutcome(False, distribution, Reason.UNAVAILABLE)
+        outcome = await install_distribution(
+            kernel.container, distribution, run=docker, timeout=self.install_timeout
+        )
+        if outcome.ok and not await run_silent(kernel, refresh_code(), REFRESH_TIMEOUT):
+            log.warning(
+                "The kernel did not take the new package path for %s", project_id
+            )
+        return outcome
 
     async def notebook_bindings(self, project_id: str) -> NotebookBindings | None:
         return await probe_bindings(self._kernels.get(project_id))

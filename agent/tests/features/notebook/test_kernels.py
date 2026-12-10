@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,12 @@ from sillytherin_agent.features.notebook.clients.kernels import (
     SCOPE_LABEL,
     KernelRegistry,
 )
-from sillytherin_agent.features.notebook.models import ContainerMounts, DockerSettings
+from sillytherin_agent.features.notebook.models import (
+    ContainerMounts,
+    DockerSettings,
+    Reason,
+)
+from sillytherin_agent.features.notebook.rules import packages as package_rules
 from sillytherin_agent.features.notebook.service import NotebookService, output_props
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.shared.errors import (
@@ -635,13 +641,20 @@ def test_kernel_mounts_project_view_read_only_at_pool_root(root):
     # Demonstrates: links land on the project's own files
     reg = make_registry(root)
     view = root / VIEWS_DIR / "p"
-    mounts = ContainerMounts(root / "p" / "files", root / ".kernels" / "p", view)
+    packages = root / "p" / "packages"
+    mounts = ContainerMounts(
+        root / "p" / "files", root / ".kernels" / "p", view, packages
+    )
     specs = mount_specs(reg.run_arguments("rc-kernel-x", "p", mounts, (1, 2, 3, 4, 5)))
     assert f"type=bind,source={view},target=/.dataset-pool,readonly" in specs
     assert [m for m in specs if "target=/work" in m] == [
         f"type=bind,source={root / 'p' / 'files'},target=/work"
     ]
-    assert all(m.endswith(",readonly") for m in specs if "target=/work" not in m)
+    assert all(
+        m.endswith(",readonly")
+        for m in specs
+        if "target=/work" not in m and "target=/packages" not in m
+    )
 
 
 def test_kernel_start_syncs_the_view_first(root, monkeypatch):
@@ -919,3 +932,282 @@ def test_preflight_does_not_execute_candidate_side_effects(root) -> None:
         assert marker.read_text() == "written"
 
     check_side_effect(root)
+
+
+# ---- Installing packages · container flags (no Docker needed)
+# Baseline: run_arguments with a packages folder in ContainerMounts
+
+
+def packaged_arguments(root, project="p"):
+    reg = make_registry(root)
+    mounts = ContainerMounts(
+        root / project / "files",
+        root / ".kernels" / project,
+        root / VIEWS_DIR / project,
+        root / project / "packages",
+    )
+    return reg.run_arguments("rc-kernel-x", project, mounts, (1, 2, 3, 4, 5)), mounts
+
+
+def test_only_one_mount_is_added(root):
+    arguments, mounts = packaged_arguments(root)
+    spec = f"type=bind,source={mounts.packages_dir},target=/packages"
+    index = arguments.index(spec)
+    without = arguments[: index - 1] + arguments[index + 1 :]
+    flags = [a for a in without if a.startswith("--") or a in ("run", "-d", "-w", "-p")]
+    assert without[:3] == ["run", "-d", "--rm"]
+    assert without[without.index("--user") + 1] == "1000"
+    assert "--read-only" in without
+    assert without[without.index("--tmpfs") + 1] == "/tmp"
+    assert without[without.index("--cap-drop") + 1] == "ALL"
+    assert without[without.index("--security-opt") + 1] == "no-new-privileges"
+    assert without[-6:] == [
+        "sillytherin-kernel:1",
+        "python",
+        "-m",
+        "ipykernel_launcher",
+        "-f",
+        "/conn/kernel.json",
+    ]
+    assert len(mount_specs(without)) == 3
+    assert len(mount_specs(arguments)) == 4
+    assert flags.count("--mount") == 3
+
+
+def test_packages_are_mounted_writable_at_packages(root):
+    arguments, mounts = packaged_arguments(root)
+    assert f"type=bind,source={mounts.packages_dir},target=/packages" in mount_specs(
+        arguments
+    )
+
+
+def test_start_creates_the_projects_packages_folder(root, monkeypatch):
+    recorder = RecordingDocker()
+    monkeypatch.setattr(kernels, "docker", recorder)
+    reg = make_registry(root)
+    pid = project_service.create_project("P", root).id
+    with pytest.raises(WorkspaceError):
+        run(reg._start_container(pid, files(root, pid)))
+    packages = files(root, pid).parent / "packages"
+    assert packages.is_dir()
+    run_call = next(call for call in recorder.calls if call[0] == "run")
+    assert f"type=bind,source={packages.resolve()},target=/packages" in mount_specs(
+        run_call
+    )
+
+
+def test_nothing_is_loosened(root):
+    arguments, _ = packaged_arguments(root)
+    for flag in (
+        "--privileged",
+        "--network",
+        "--net",
+        "--cap-add",
+        "-e",
+        "--env",
+        "--device",
+    ):
+        assert flag not in arguments
+    assert arguments[arguments.index("--user") + 1] == "1000"
+
+
+def test_work_and_conn_and_pool_mounts_are_unchanged(root):
+    arguments, mounts = packaged_arguments(root)
+    specs = mount_specs(arguments)
+    writable = [m for m in specs if not m.endswith(",readonly")]
+    assert sorted(writable) == sorted(
+        [
+            f"type=bind,source={mounts.files_dir},target=/work",
+            f"type=bind,source={mounts.packages_dir},target=/packages",
+        ]
+    )
+    assert any("target=/conn" in m and m.endswith(",readonly") for m in specs)
+    assert any("target=/.dataset-pool" in m and m.endswith(",readonly") for m in specs)
+
+
+def test_projects_do_not_share_a_packages_folder(root):
+    sources = []
+    for project in ("a", "b"):
+        arguments, _ = packaged_arguments(root, project)
+        spec = next(m for m in mount_specs(arguments) if m.endswith("target=/packages"))
+        sources.append(spec.split("source=")[1].split(",")[0])
+    assert sources[0] != sources[1]
+
+
+# ---- Installing packages · real container (needs Docker, the image and the network)
+# Baseline: project P with a running kernel; the first import of a small package fails
+
+
+@pytest.fixture
+def network():
+    try:
+        urllib.request.urlopen("https://pypi.org/simple/tabulate/", timeout=5).close()
+    except OSError:
+        pytest.skip("PyPI is not reachable")
+
+
+def packages_folder(root, pid):
+    return files(root, pid).parent / "packages"
+
+
+def venv_files(root, pid):
+    return sorted(
+        str(p.relative_to(packages_folder(root, pid)))
+        for p in (packages_folder(root, pid) / "venv").rglob("*")
+    )
+
+
+def test_installed_package_imports_without_a_restart(root, network):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "x = 1")
+        first = await exec_(reg, root, pid, "import tabulate")
+        assert first.status == "error" and first.missing_module == "tabulate"
+        outcome = await reg.install_package(pid, "tabulate")
+        assert outcome.ok
+        second = await exec_(reg, root, pid, "import tabulate\nx")
+        assert second.status == "done"
+        assert second.kernel_generation == first.kernel_generation
+        assert texts(second)[-1]["text"] == "1"
+        assert (packages_folder(root, pid) / "venv").is_dir()
+
+    go(root)
+
+
+def test_pinned_packages_are_not_replaced_and_the_cell_limit_does_not_apply(
+    root, network
+):
+    pid = project_service.create_project("P", root).id
+    reg = make_registry(root, timeout_seconds=1)
+    probe = "import numpy, pandas; print(numpy.__version__, pandas.__file__)"
+
+    async def go():
+        try:
+            await exec_(reg, root, pid, "1")
+            reg.timeout_seconds = 30
+            before = texts(await exec_(reg, root, pid, probe))[0]["text"]
+            reg.timeout_seconds = 1
+            started = time.monotonic()
+            outcome = await reg.install_package(pid, "seaborn")
+            assert outcome.ok and time.monotonic() - started > 1
+            reg.timeout_seconds = 30
+            after = texts(await exec_(reg, root, pid, probe))[0]["text"]
+            assert after == before and "/packages" not in after
+        finally:
+            await reg.stop_all()
+
+    run(go())
+
+
+def test_a_restarted_kernel_finds_the_package_again(root, network):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "x = 1")
+        await exec_(reg, root, pid, "import tabulate")
+        assert (await reg.install_package(pid, "tabulate")).ok
+        installed = venv_files(root, pid)
+        await reg.restart(pid, files(root, pid))
+        lost = await exec_(reg, root, pid, "x")
+        assert lost.error_name == "NameError"
+        again = await exec_(reg, root, pid, "import tabulate")
+        assert again.missing_module == "tabulate"
+        assert (await reg.install_package(pid, "tabulate")).ok
+        assert venv_files(root, pid) == installed
+        assert (await exec_(reg, root, pid, "import tabulate")).status == "done"
+
+    go(root)
+
+
+def test_container_stays_locked_down(root, network):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "import tabulate")
+        assert (await reg.install_package(pid, "tabulate")).ok
+        inspected = json.loads(run_docker("inspect", reg.container_name(pid)).stdout)[0]
+        host = inspected["HostConfig"]
+        assert host["ReadonlyRootfs"] is True
+        assert host["CapDrop"] == ["ALL"]
+        assert "no-new-privileges" in " ".join(host["SecurityOpt"])
+        assert (
+            host["Memory"]
+            == host["MemorySwap"]
+            == int(reg.docker.memory.rstrip("g")) * 1024**3
+        )
+        assert host["PidsLimit"] == reg.docker.pids_limit
+        assert host["NanoCpus"] == int(reg.docker.cpus * 1e9)
+        assert inspected["Config"]["User"] == "1000"
+        user = await exec_(reg, root, pid, "import os; print(os.getuid())")
+        assert texts(user)[0]["text"].strip() == "1000"
+        write = await exec_(reg, root, pid, 'open("/usr/local/x", "w")')
+        assert write.status == "error"
+
+    go(root)
+
+
+def test_another_project_cannot_import_it(root, network):
+    other = project_service.create_project("Q", root).id
+
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "import tabulate")
+        assert (await reg.install_package(pid, "tabulate")).ok
+        assert (await exec_(reg, root, pid, "import tabulate")).status == "done"
+        result = await exec_(reg, root, other, "import tabulate")
+        assert result.error_name == "ModuleNotFoundError"
+
+    go(root)
+
+
+def test_a_package_without_a_wheel_is_refused(root, network, monkeypatch):
+    monkeypatch.setattr(package_rules, "recognised", lambda: {"Crypto": "pycrypto"})
+
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "1")
+        outcome = await reg.install_package(pid, "Crypto")
+        assert not outcome.ok and outcome.reason is Reason.NO_BUILD
+        assert (await exec_(reg, root, pid, "import Crypto")).status == "error"
+
+    go(root)
+
+
+def test_text_in_normal_output_is_not_a_missing_module(root):
+    @kernel_test
+    async def go(reg, root, pid):
+        result = await exec_(reg, root, pid, "print(\"No module named 'x'\")")
+        assert result.status == "done" and result.missing_module is None
+
+    go(root)
+
+
+def test_a_timeout_stops_pip_in_the_container(root, network):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "1")
+        reg.install_timeout = 1
+        outcome = await reg.install_package(pid, "seaborn")
+        assert outcome.reason is Reason.TOO_LONG
+        count = (
+            "import glob; interpreter = b'/packages/venv/bin/' + b'python'; "
+            "print(sum(interpreter in open(p, 'rb').read() "
+            "for p in glob.glob('/proc/[0-9]*/cmdline')))"
+        )
+        for _ in range(10):
+            left = run_docker("exec", reg.container_name(pid), "python", "-c", count)
+            if left.stdout.strip() == "0":
+                break
+            await asyncio.sleep(1)
+        assert left.stdout.strip() == "0"
+
+    go(root)
+
+
+def test_install_after_the_kernel_stopped_fails_cleanly(root):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "1")
+        await reg.stop(pid)
+        outcome = await reg.install_package(pid, "tabulate")
+        assert outcome.reason is Reason.UNAVAILABLE
+
+    go(root)

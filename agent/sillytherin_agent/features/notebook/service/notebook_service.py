@@ -14,7 +14,11 @@ from sillytherin_agent.features.datasets.schemas import DatasetProps
 from sillytherin_agent.features.notebook import repository as store
 from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.clients import KernelRegistry
-from sillytherin_agent.features.notebook.models import RunResult
+from sillytherin_agent.features.notebook.models import (
+    PackageNotes,
+    Reason,
+    RunResult,
+)
 from sillytherin_agent.features.notebook.rules import Direction
 from sillytherin_agent.features.notebook.schemas import (
     CellProps,
@@ -52,6 +56,7 @@ from sillytherin_agent.features.notebook.service.runs import (
 )
 
 PUSH_INTERVAL = 0.25  # seconds between live output pushes
+MAX_RERUNS = 3  # installs and reruns of one assistant cell
 Notify = Callable[[str, NotebookProps], Awaitable[None]]
 DatasetState = Callable[
     [str], tuple[list[DatasetProps], int]
@@ -490,6 +495,48 @@ class NotebookService:
         await self._change(project_id, None, add)
         return await self.run_model_cell(project_id, added["id"], code)
 
+    async def _install_and_rerun(
+        self, project_id: str, cell_id: str, source: str, result: RunResult
+    ) -> RunResult:
+        """After a failed assistant run on a recognised missing module: install, then run the same cell again when it is safe."""
+        notes = PackageNotes()
+        installs = 0
+        while result.status == "error" and result.missing_module:
+            distribution = notebook_rules.distribution_for(result.missing_module)
+            if distribution is None:
+                break
+            if installs >= MAX_RERUNS:
+                notes.failed = (distribution, Reason.LIMIT)
+                break
+            outcome = await self.kernels.install_package(
+                project_id, result.missing_module
+            )
+            installs += 1
+            if not outcome.ok:
+                notes.failed = (distribution, outcome.reason or Reason.FAILED)
+                break
+            notes.installed.append(distribution)
+            findings = notebook_rules.rerun_reasons(source)
+            if findings:
+                notes.not_rerun = findings
+                break
+            if self.kernels.generation(project_id) != result.kernel_generation:
+                break
+            try:
+                again = await self._run(
+                    project_id, cell_id, by="assistant", validated_source=source
+                )
+            except WorkspaceError as error:
+                if error.code != ErrorCode.STALE:
+                    raise
+                break
+            if again is None:
+                break
+            result = again
+        if notes.installed or notes.failed or notes.not_rerun:
+            result.packages = notes
+        return result
+
     async def run_model_cell(
         self, project_id: str, cell_id: str, source: str
     ) -> str | NotebookRunOutcome:
@@ -498,6 +545,8 @@ class NotebookService:
         )
         if result is None:
             return "The cell was deleted before it ran."
+        if result.missing_module:
+            result = await self._install_and_rerun(project_id, cell_id, source, result)
         outcome = await self.diagnose_failed_cell(project_id, cell_id, result)
         if outcome is not None:
             return outcome
