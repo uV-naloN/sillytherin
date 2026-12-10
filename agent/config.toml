@@ -87,6 +87,7 @@ kernel_idle_minutes = 30         # stop idle kernels
 model_auto_run = true            # safe model code runs without asking
 risky_code_needs_approval = true # risky model code always asks first
 read_max_chars = 12000           # how much of the notebook the model can read
+recognised_packages_file = "../packages/missing-package-extension/src/recognised.json"  # packages that install on a failed import; shared with JupyterLab
 
 [notebook.docker]
 image = "sillytherin-kernel:1"

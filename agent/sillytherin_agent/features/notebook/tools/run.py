@@ -167,8 +167,8 @@ async def notebook_run(
     Retry only repeatable steps with no persistent or unknown effects; never replay a file write,
     database change or uncertain helper automatically.
     Failed cells remain in the notebook. Do not write install commands unless the user asks for one, and never
-    replay earlier cells. In JupyterLab the app installs recognised packages and reruns the cell itself unless it
-    changes files or data, so use the output you get. If state is unavailable or a package is still missing,
+    replay earlier cells. In JupyterLab and in the built-in notebook the app installs recognised packages and reruns
+    the cell itself unless it changes files or data, so use the output you get. If state is unavailable or a package is still missing,
     report the blocker.
     """
     services = runtime.context

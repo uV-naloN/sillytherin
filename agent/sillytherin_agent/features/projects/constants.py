@@ -10,5 +10,8 @@ DEFAULT_PROJECT_NAME = "Default"
 FALLBACK_ID = "project"
 NOTEBOOK_FILE = "notebook.ipynb"
 FILES_DIR = "files"
+PACKAGES_DIR = (
+    "packages"  # the project's own installed packages, mounted into its kernel
+)
 PROJECT_KEY = "project_id"
 PROJECT_GENERATION_KEY = "project_generation"

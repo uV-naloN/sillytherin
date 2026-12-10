@@ -36,6 +36,10 @@ from sillytherin_agent.features.notebook.rules.code_check import (
     check,
     rerun_reasons,
 )
+from sillytherin_agent.features.notebook.rules.packages import (
+    distribution_for,
+    load_recognised,
+)
 from sillytherin_agent.features.notebook.rules.repeatable import (
     require_repeatable_correction,
 )
@@ -62,9 +66,11 @@ __all__ = [
     "clear_kernel_generation",
     "clear_outputs",
     "delete_cell",
+    "distribution_for",
     "duplicate_cell",
     "find_cell",
     "get_version",
+    "load_recognised",
     "mark_assistant_cell",
     "move_cell",
     "record_kernel_generation",

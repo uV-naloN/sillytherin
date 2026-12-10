@@ -1285,3 +1285,32 @@ def test_app_notebook_does_not_ask_for_a_write():
 def test_skipped_write_never_reaches_the_page():
     content, calls = page_run(WRITE, Approver(False))
     assert content == notebook_run.DECLINED and calls == []
+
+
+# ---- notebook_run description and explicit installs · unit
+# Baseline: notebook_run.description
+
+
+def test_description_says_the_builtin_notebook_installs():
+    description = " ".join(notebook_run.notebook_run.description.split())
+    assert "built-in notebook" in description
+    assert "installs recognised packages" in description
+
+
+def test_description_still_forbids_install_commands():
+    description = " ".join(notebook_run.notebook_run.description.split())
+    assert "Do not write install commands unless the user asks" in description
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["!pip install x", "%pip install x", 'subprocess.run(["pip", "install", "x"])'],
+)
+def test_an_explicit_install_command_still_asks(code):
+    reasons = notebook_rules.check(code)
+    assert notebook_rules.INSTALLS in reasons or notebook_rules.SHELL in reasons
+
+
+def test_the_tools_take_no_package_argument():
+    assert set(notebook_run.notebook_run.args) == {"code"}
+    assert set(notebook_run.notebook_edit.args) == {"cell_id", "code", "version"}

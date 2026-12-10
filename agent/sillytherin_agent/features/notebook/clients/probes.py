@@ -60,6 +60,29 @@ async def probe_bindings(kernel: _KernelHandle | None) -> NotebookBindings | Non
     return None
 
 
+async def run_silent(kernel: _KernelHandle, code: str, timeout: float) -> bool:
+    """Run code in the kernel without history or an execution count; True when it finished without error."""
+    async with kernel.lock:
+        if kernel.state != "idle":
+            return False
+        message_id = kernel.client.execute(  # type: ignore[attr-defined]
+            code, silent=True, store_history=False, allow_stdin=False
+        )
+        deadline = time.monotonic() + timeout
+        try:
+            while (remaining := deadline - time.monotonic()) > 0:
+                reply = await asyncio.wait_for(
+                    kernel.client.get_shell_msg(timeout=remaining),  # type: ignore[attr-defined]
+                    timeout=remaining,
+                )
+                if reply.get("parent_header", {}).get("msg_id") == message_id:
+                    kernel.last_used = time.monotonic()
+                    return reply.get("content", {}).get("status") == "ok"
+        except (TimeoutError, queue.Empty):
+            return False
+    return False
+
+
 async def compile_cell_source(kernel: _KernelHandle, source: str) -> None:
     encoded_source = base64.b64encode(source.encode("utf-8")).decode("ascii")
     expression = (

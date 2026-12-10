@@ -253,7 +253,10 @@ def test_database_file_is_outside_kernel_mounts(root):
     # Then: no mount source is, or contains, sillytherin.db or the workspaces/ root
     # Demonstrates: kernel code can't edit app data
     mounts = ContainerMounts(
-        root / "p1" / "files", root / ".kernels" / "p1", root / ".dataset-pool"
+        root / "p1" / "files",
+        root / ".kernels" / "p1",
+        root / ".dataset-pool",
+        root / "p1" / "packages",
     )
     arguments = KernelRegistry().run_arguments(
         "rc-kernel-x", "p1", mounts, (1, 2, 3, 4, 5)

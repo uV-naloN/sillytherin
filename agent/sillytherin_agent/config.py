@@ -56,6 +56,7 @@ class AppConfig:
     docker_memory: str
     docker_cpus: float
     docker_pids_limit: int
+    recognised_packages_file: Path
     picks_file: Path = Path(
         "~/.config/sillytherin/model-picks.json"
     )  # the model and effort last sent in each workspace
@@ -157,6 +158,11 @@ def settings() -> AppConfig:
         docker_memory=docker.get("memory", "2g"),
         docker_cpus=docker.get("cpus", 2),
         docker_pids_limit=docker.get("pids_limit", 256),
+        recognised_packages_file=ROOT
+        / notebook.get(
+            "recognised_packages_file",
+            "../packages/missing-package-extension/src/recognised.json",
+        ),
         picks_file=Path(
             picks.get("file", config_home / "sillytherin" / "model-picks.json")
         ).expanduser(),

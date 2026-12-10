@@ -10,7 +10,11 @@ from sillytherin_agent.api.handlers.projects import switch_project
 from sillytherin_agent.features.datasets.service.downloads import DatasetService
 from sillytherin_agent.features.notebook import repository as store
 from sillytherin_agent.features.notebook import rules as notebook_rules
+from sillytherin_agent.features.notebook.models import InstallOutcome, Reason
 from sillytherin_agent.features.notebook.service import output_props
+from sillytherin_agent.features.notebook.service.model_context import (
+    MODEL_OUTPUT_MAX_CHARS,
+)
 from sillytherin_agent.features.projects import constants as project_constants
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
@@ -749,3 +753,264 @@ def test_row_from_before_this_change_is_read_freely(wired, root):
         connection.execute(text("UPDATE project_datasets SET created_by = NULL"))
     [view] = datasets.list_for_model("p")
     assert view["describe"] == "write"  # no permission needed, whoever added it
+
+
+# ---- Install and rerun of an assistant cell · unit (FakeKernels)
+# Baseline: `import seaborn` fails once with a missing module, the install succeeds, the rerun is done
+
+
+def failed_run(ename, evalue):
+    output = nbformat.v4.new_output(
+        "error", ename=ename, evalue=evalue, traceback=[f"{ename}: {evalue}"]
+    )
+    return ("error", [output])
+
+
+def missing(module):
+    return failed_run("ModuleNotFoundError", f"No module named '{module}'")
+
+
+def finished(text="ok"):
+    return ("done", [nbformat.v4.new_output("stream", name="stdout", text=text)])
+
+
+@pytest.fixture
+def installing(root, service_factory, fake_kernels):
+    pid = project_service.create_project("P", root).id
+    return service_factory(root), fake_kernels, pid
+
+
+def cell_statuses(root, pid):
+    nb = store.load_notebook(pid, root)
+    return [cell.metadata["sillytherin"]["status"] for cell in nb.cells]
+
+
+def test_installs_then_runs_the_cell_again(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn"), finished()]
+    run(service.run_for_model(pid, "import seaborn"))
+    assert kernels.installs == ["seaborn"]
+    assert kernels.executed == ["import seaborn", "import seaborn"]
+    assert cell_statuses(root, pid) == ["done"]
+
+
+def test_three_packages_may_install_in_one_call(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [
+        missing("seaborn"),
+        missing("scipy"),
+        missing("plotly"),
+        finished(),
+    ]
+    run(service.run_for_model(pid, "import seaborn"))
+    assert kernels.installs == ["seaborn", "scipy", "plotly"]
+    assert len(kernels.executed) == 4
+    assert cell_statuses(root, pid) == ["done"]
+
+
+def test_correcting_a_cell_installs_too(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [failed_run("ValueError", "bad")]
+    run(service.run_for_model(pid, "print(1)"))
+    nb = store.load_notebook(pid, root)
+    cell_id, version = nb.cells[0].id, notebook_rules.get_version(nb)
+    kernels.script = [missing("seaborn"), finished()]
+    run(service.edit_failed_cell_for_model(pid, cell_id, "print(2)", version))
+    assert kernels.installs == ["seaborn"]
+    assert kernels.executed == ["print(1)", "print(2)", "print(2)"]
+    assert cell_statuses(root, pid) == ["done"]
+
+
+def test_unrecognised_name_installs_nothing(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing("nothere")]
+    text = run(service.run_for_model(pid, "import nothere"))
+    assert kernels.installs == [] and len(kernels.executed) == 1
+    assert "No module named 'nothere'" in text and "Installed" not in text
+    assert cell_statuses(root, pid) == ["error"]
+
+
+@pytest.mark.parametrize(
+    ("ename", "evalue"),
+    [
+        ("NameError", "name 'seaborn' is not defined"),
+        ("ImportError", "cannot import name 'x' from 'seaborn'"),
+        ("ValueError", "No module named 'seaborn'"),
+    ],
+)
+def test_other_errors_install_nothing(root, installing, ename, evalue):
+    service, kernels, pid = installing
+    kernels.script = [failed_run(ename, evalue)]
+    run(service.run_for_model(pid, "x"))
+    assert kernels.installs == [] and len(kernels.executed) == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ['df.to_csv("a.csv")', "conn.commit()", "%time f()", "!ls"],
+)
+def test_a_cell_that_must_ask_is_not_rerun(root, installing, extra):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn"), finished()]
+    code = f"import seaborn\n{extra}"
+    text = run(service.run_for_model(pid, code))
+    assert kernels.installs == ["seaborn"] and len(kernels.executed) == 1
+    assert text.startswith("Installed seaborn, but this cell was not run again.")
+
+
+def test_failed_install_does_not_rerun(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn"), finished()]
+    kernels.install_results["seaborn"] = InstallOutcome(
+        False, "seaborn", Reason.NO_BUILD
+    )
+    text = run(service.run_for_model(pid, "import seaborn"))
+    assert len(kernels.executed) == 1
+    assert text.startswith(
+        "Could not install seaborn: no ready-made build of it exists for this Python."
+    )
+    assert cell_statuses(root, pid) == ["error"]
+
+
+def test_fourth_package_is_not_installed(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing(m) for m in ("seaborn", "scipy", "plotly", "bokeh")]
+    text = run(service.run_for_model(pid, "import seaborn"))
+    assert kernels.installs == ["seaborn", "scipy", "plotly"]
+    assert len(kernels.executed) == 4
+    assert "Could not install bokeh: the limit of 3 reruns was reached." in text
+
+
+def test_a_different_error_after_a_rerun_stops(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn"), failed_run("ValueError", "bad data")]
+    text = run(service.run_for_model(pid, "import seaborn"))
+    assert kernels.installs == ["seaborn"] and len(kernels.executed) == 2
+    assert "ValueError" in text
+
+
+def test_restarted_kernel_is_not_rerun(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn"), finished()]
+
+    def restart(_module):
+        kernels.kernel_generation = "restarted"
+
+    kernels.on_install = restart
+    run(service.run_for_model(pid, "import seaborn"))
+    assert kernels.installs == ["seaborn"] and len(kernels.executed) == 1
+
+
+def test_changed_cell_is_not_rerun(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn"), finished()]
+
+    def edit_cell(_module):
+        nb = store.load_notebook(pid, root)
+        notebook_rules.update_cell(nb, nb.cells[0].id, "print(2)")
+        store.save_notebook(pid, nb, root)
+
+    kernels.on_install = edit_cell
+    text = run(service.run_for_model(pid, "import seaborn"))
+    assert kernels.installs == ["seaborn"] and len(kernels.executed) == 1
+    assert isinstance(text, str)
+
+
+def test_text_in_normal_output_installs_nothing(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [finished("No module named 'seaborn'")]
+    run(service.run_for_model(pid, "print('x')"))
+    assert kernels.installs == []
+
+
+@pytest.mark.parametrize("status", ["timeout", "interrupted"])
+def test_timed_out_or_stopped_run_installs_nothing(root, installing, status):
+    service, kernels, pid = installing
+    kernels.script = [(status, missing("seaborn")[1])]
+    run(service.run_for_model(pid, "import seaborn"))
+    assert kernels.installs == [] and len(kernels.executed) == 1
+
+
+def test_runs_other_than_the_assistants_install_nothing(root, installing):
+    service, kernels, pid = installing
+    props = run(service.add_cell(pid, run(service.props(pid))["version"], None, "code"))
+    kernels.script = [missing("seaborn"), finished()]
+    run(
+        service.run_cell(
+            pid, props["version"], props["cells"][-1]["id"], "import seaborn"
+        )
+    )
+    assert kernels.installs == [] and len(kernels.executed) == 1
+
+
+# ---- What the assistant reads after an install · unit
+# Baseline: the install-and-rerun case; read the returned text
+
+
+@pytest.mark.parametrize(
+    ("modules", "line"),
+    [
+        (["seaborn"], "Installed seaborn."),
+        (["seaborn", "scipy"], "Installed seaborn, scipy."),
+    ],
+)
+def test_result_names_what_was_installed(root, installing, modules, line):
+    service, kernels, pid = installing
+    kernels.script = [*(missing(m) for m in modules), finished()]
+    text = run(service.run_for_model(pid, "import seaborn")).splitlines()
+    assert text[0] == line
+    assert text[1].startswith("[cell ") and "out: ok" in text[1]
+    assert text[-1].startswith("Cell id: ") and "notebook version: " in text[-1]
+
+
+def test_waiting_cell_says_why_it_was_not_rerun(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn")]
+    code = 'import seaborn\ndf.to_csv("a.csv")'
+    first = run(service.run_for_model(pid, code)).splitlines()[0]
+    assert first.startswith(
+        "Installed seaborn, but this cell was not run again. Code check: creates or overwrites files."
+    )
+
+
+def test_failure_names_the_package_and_reason(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn")]
+    kernels.install_results["seaborn"] = InstallOutcome(
+        False, "seaborn", Reason.NO_NETWORK
+    )
+    first = run(service.run_for_model(pid, "import seaborn")).splitlines()[0]
+    assert (
+        first
+        == "Could not install seaborn: the package index could not be reached. Do not install it yourself; tell the user."
+    )
+
+
+def test_run_without_a_package_problem_is_unchanged(root, installing):
+    service, kernels, pid = installing
+    kernels.script = [finished()]
+    text = run(service.run_for_model(pid, "print(1)"))
+    assert text.startswith("[cell 1] out: ok\nCell id: ")
+    assert "Installed" not in text and "Could not install" not in text
+
+
+@pytest.mark.parametrize("reason", list(Reason))
+def test_only_fixed_phrases_reach_the_text(root, installing, reason):
+    service, kernels, pid = installing
+    kernels.script = [missing("seaborn")]
+    kernels.install_results["seaborn"] = InstallOutcome(False, "seaborn", reason)
+    first = run(service.run_for_model(pid, "import seaborn")).splitlines()[0]
+    assert first == (
+        f"Could not install seaborn: {reason.value}. "
+        "Do not install it yourself; tell the user."
+    )
+
+
+def test_text_stays_within_the_limit(root, installing):
+    service, kernels, pid = installing
+    status, outputs = missing("seaborn")
+    big = nbformat.v4.new_output("stream", name="stdout", text="x" * 10_000)
+    kernels.script = [(status, [big, *outputs]), finished("y" * 10_000)]
+    text = run(service.run_for_model(pid, "import seaborn"))
+    assert len(text) <= MODEL_OUTPUT_MAX_CHARS
+    assert text.splitlines()[0] == "Installed seaborn."

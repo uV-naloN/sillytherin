@@ -2,6 +2,7 @@
 // Distributed under the terms of the Modified BSD License.
 
 import { recognisedImport } from '../src/packagenames';
+import recognised from '../src/recognised.json';
 
 /** A kernel error as the notebook reports it. */
 function missing(message: string): { errorName: string; errorValue: string } {
@@ -71,5 +72,22 @@ describe('recognisedImport()', () => {
     for (const name of ['constructor', '__proto__', 'toString']) {
       expect(recognisedImport(missing(`No module named '${name}'`))).toBeNull();
     }
+  });
+});
+
+describe('recognised.json', () => {
+  it('should recognise every pair of the data file', () => {
+    const pairs = Object.entries(recognised);
+    expect(pairs.length).toBeGreaterThan(0);
+    for (const [module, distribution] of pairs) {
+      expect(recognisedImport(missing(`No module named '${module}'`))).toEqual({
+        module,
+        distribution
+      });
+    }
+  });
+
+  it('should not recognise a name that is not in the file', () => {
+    expect(recognisedImport(missing("No module named 'nothere'"))).toBeNull();
   });
 });

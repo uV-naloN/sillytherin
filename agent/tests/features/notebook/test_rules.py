@@ -2,8 +2,13 @@
 
 import pytest
 
+from sillytherin_agent import config
 from sillytherin_agent.features.notebook import rules as risk
-from sillytherin_agent.features.notebook.rules import check
+from sillytherin_agent.features.notebook.rules import (
+    check,
+    distribution_for,
+    load_recognised,
+)
 from sillytherin_agent.shared.errors import WorkspaceError
 
 BASELINE = 'import pandas as pd\ndf = pd.read_csv("data.csv")\ndf.describe()'
@@ -320,3 +325,70 @@ def test_magic_that_hides_code_is_found(code):
 def test_corrections_still_refuse_a_file_write():
     with pytest.raises(WorkspaceError):
         risk.require_repeatable_correction("open('f', 'w')", "x = 1")
+
+
+# ---- The recognised list · unit
+# Baseline: distribution_for("seaborn")
+
+
+def test_listed_name_gives_its_distribution():
+    assert distribution_for("seaborn") == "seaborn"
+
+
+@pytest.mark.parametrize(
+    ("module", "distribution"),
+    [
+        ("sklearn", "scikit-learn"),
+        ("cv2", "opencv-python"),
+        ("PIL", "pillow"),
+        ("yaml", "pyyaml"),
+    ],
+)
+def test_import_name_differs_from_package(module, distribution):
+    assert distribution_for(module) == distribution
+
+
+def test_list_is_read_from_the_data_file(tmp_path):
+    path = tmp_path / "recognised.json"
+    path.write_text('{"cv2": "opencv-python"}', encoding="utf-8")
+    assert load_recognised(path) == {"cv2": "opencv-python"}
+    shared = load_recognised(config.settings().recognised_packages_file)
+    assert len(shared) == 63 and shared["sklearn"] == "scikit-learn"
+
+
+def test_unlisted_name_gives_none():
+    assert distribution_for("nothere") is None
+
+
+def test_submodule_gives_none():
+    assert distribution_for("sklearn.linear_model") is None
+
+
+@pytest.mark.parametrize(
+    "text", ["", "Seaborn", "seaborn; ls", "-e", "../x", "git+https://x"]
+)
+def test_odd_text_gives_none(text):
+    assert distribution_for(text) is None
+
+
+def test_missing_file_recognises_nothing(tmp_path, caplog):
+    assert load_recognised(tmp_path / "absent.json") == {}
+    assert "could not be read" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        '["a"]',
+        '{"x": 5}',
+        '{"x": "a; ls"}',
+        '{"a b": "c"}',
+        "{}",
+    ],
+)
+def test_invalid_file_recognises_nothing(tmp_path, caplog, text):
+    path = tmp_path / "recognised.json"
+    path.write_text(text, encoding="utf-8")
+    assert load_recognised(path) == {}
+    assert caplog.text
