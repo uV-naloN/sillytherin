@@ -1,4 +1,4 @@
-"""Notebook projects, kernels, and panel data."""
+"""Run results, bindings, install outcomes and package notes, and the Docker settings of a kernel container."""
 
 from dataclasses import dataclass, field
 from enum import StrEnum
