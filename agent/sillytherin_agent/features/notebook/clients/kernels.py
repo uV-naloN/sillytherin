@@ -39,7 +39,7 @@ from sillytherin_agent.features.notebook.clients.installs import (
     refresh_code,
 )
 from sillytherin_agent.features.notebook.clients.output_cap import OutputCap
-from sillytherin_agent.features.notebook.clients.probes import (
+from sillytherin_agent.features.notebook.clients.silent_requests import (
     compile_cell_source,
     probe_bindings,
     run_silent,
