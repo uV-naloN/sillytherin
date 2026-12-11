@@ -53,7 +53,6 @@ from sillytherin_agent.features.notebook.models import (
     RunResult,
     RunStatus,
 )
-from sillytherin_agent.features.notebook.rules.packages import distribution_for
 from sillytherin_agent.features.notebook.schemas import KernelStatus
 from sillytherin_agent.features.projects.constants import PACKAGES_DIR
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
@@ -463,11 +462,10 @@ class KernelRegistry:
                     kernel.state = "idle"
                 kernel.last_used = time.monotonic()
 
-    async def install_package(self, project_id: str, module: str) -> InstallOutcome:
-        """Look the module up in the recognised list and install it; never raises."""
-        distribution = distribution_for(module)
-        if distribution is None:
-            return InstallOutcome(False, "", Reason.NOT_RECOGNISED)
+    async def install_package(
+        self, project_id: str, distribution: str
+    ) -> InstallOutcome:
+        """Install a distribution into the project's container; never raises. The caller decides what may install."""
         kernel = self._kernels.get(project_id)
         if kernel is None or kernel.state == "dead":
             return InstallOutcome(False, distribution, Reason.UNAVAILABLE)

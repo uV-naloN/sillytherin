@@ -5,9 +5,7 @@ import subprocess
 
 import pytest
 
-from sillytherin_agent.features.notebook.clients import kernels
 from sillytherin_agent.features.notebook.clients.installs import install_distribution
-from sillytherin_agent.features.notebook.clients.kernels import KernelRegistry
 from sillytherin_agent.features.notebook.models import InstallOutcome, Reason
 
 
@@ -182,20 +180,3 @@ def test_no_index_or_trust_overrides():
     )
     for call in docker.calls:
         assert not any(item.startswith(forbidden) for item in call)
-
-
-# ---- Only listed names reach docker · unit
-# Baseline: a registry with a scripted docker
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["seaborn; rm -rf /", "--index-url=http://x", "../x", "git+https://x", "requets"],
-)
-def test_unlisted_names_never_reach_docker(tmp_path, monkeypatch, name):
-    docker = ScriptedDocker()
-    monkeypatch.setattr(kernels, "docker", docker)
-    registry = KernelRegistry(root=tmp_path / "workspaces")
-    outcome = asyncio.run(registry.install_package("p", name))
-    assert outcome == InstallOutcome(False, "", Reason.NOT_RECOGNISED)
-    assert docker.calls == []

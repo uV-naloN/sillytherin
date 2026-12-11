@@ -66,7 +66,6 @@ class Reason(StrEnum):
     TOO_LONG = "the install took too long"
     PREPARE_FAILED = "the project's package folder could not be set up"
     UNAVAILABLE = "the notebook container was not running"
-    NOT_RECOGNISED = "it is not a recognised package"
     FAILED = "the install failed"
     LIMIT = "the limit of 3 reruns was reached"
 

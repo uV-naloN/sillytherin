@@ -30,7 +30,6 @@ from sillytherin_agent.features.notebook.models import (
     DockerSettings,
     Reason,
 )
-from sillytherin_agent.features.notebook.rules import packages as package_rules
 from sillytherin_agent.features.notebook.service import NotebookService, output_props
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.shared.errors import (
@@ -1158,13 +1157,11 @@ def test_another_project_cannot_import_it(root, network):
     go(root)
 
 
-def test_a_package_without_a_wheel_is_refused(root, network, monkeypatch):
-    monkeypatch.setattr(package_rules, "recognised", lambda: {"Crypto": "pycrypto"})
-
+def test_a_package_without_a_wheel_is_refused(root, network):
     @kernel_test
     async def go(reg, root, pid):
         await exec_(reg, root, pid, "1")
-        outcome = await reg.install_package(pid, "Crypto")
+        outcome = await reg.install_package(pid, "pycrypto")
         assert not outcome.ok and outcome.reason is Reason.NO_BUILD
         assert (await exec_(reg, root, pid, "import Crypto")).status == "error"
 

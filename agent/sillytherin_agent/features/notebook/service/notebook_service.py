@@ -495,9 +495,7 @@ class NotebookService:
             if installs >= MAX_RERUNS:
                 notes.failed = (distribution, Reason.LIMIT)
                 break
-            outcome = await self.kernels.install_package(
-                project_id, result.missing_module
-            )
+            outcome = await self.kernels.install_package(project_id, distribution)
             installs += 1
             if not outcome.ok:
                 notes.failed = (distribution, outcome.reason or Reason.FAILED)
