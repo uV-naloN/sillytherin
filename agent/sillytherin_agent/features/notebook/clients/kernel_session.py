@@ -16,7 +16,7 @@ from sillytherin_agent.features.notebook.clients.bindings import (
     missing_global_name,
     missing_module_name,
 )
-from sillytherin_agent.features.notebook.clients.output_cap import OutputCap
+from sillytherin_agent.features.notebook.clients.output_limits import OutputLimits
 from sillytherin_agent.features.notebook.models import RunResult, RunStatus
 from sillytherin_agent.features.notebook.schemas import KernelStatus
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
@@ -55,7 +55,7 @@ async def run_cell(
         kernel.state = "busy"
         kernel.interrupted = False
         kernel.last_used = time.monotonic()
-        capper = OutputCap(max_output_chars, max_image_kb)
+        capper = OutputLimits(max_output_chars, max_image_kb)
         outputs: list[NotebookNode] = []
         error_name: str | None = None
         missing_name: str | None = None

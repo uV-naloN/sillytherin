@@ -20,7 +20,7 @@ from sillytherin_agent.features.datasets.models import (
 from sillytherin_agent.features.datasets.repository import project_datasets as ds
 from sillytherin_agent.features.datasets.repository.pool import DatasetPool
 from sillytherin_agent.features.notebook.clients import KernelRegistry
-from sillytherin_agent.features.notebook.models import ContainerMounts
+from sillytherin_agent.features.notebook.clients.kernel_container import ContainerMounts
 from sillytherin_agent.features.projects import service as project_service
 
 APP_TABLES = {

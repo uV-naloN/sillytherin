@@ -49,10 +49,8 @@ from sillytherin_agent.features.notebook.service.recovery import (
     has_old_definition,
     require_correctable_cell,
 )
-from sillytherin_agent.features.notebook.service.runs import (
-    NotebookRunOutcome,
-    ProjectRunLocks,
-)
+from sillytherin_agent.features.notebook.service.run_locks import ProjectRunLocks
+from sillytherin_agent.features.notebook.service.run_outcome import NotebookRunOutcome
 
 PUSH_INTERVAL = 0.25  # seconds between live output pushes
 MAX_RERUNS = 3  # installs and reruns of one assistant cell

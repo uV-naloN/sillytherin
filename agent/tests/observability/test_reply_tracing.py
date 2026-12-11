@@ -538,7 +538,7 @@ def capture_reply(
 
 
 def test_restart_trace_uses_delivered_restart_reply() -> None:
-    from sillytherin_agent.features.notebook.tools.write_rules import RESTART_REPLY
+    from sillytherin_agent.features.notebook.tools.write_guards import RESTART_REPLY
 
     content, losses, _ = capture_reply(final=RESTART_REPLY)
     assert content.reply == RESTART_REPLY and not losses
