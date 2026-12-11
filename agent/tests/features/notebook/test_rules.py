@@ -3,7 +3,7 @@
 import pytest
 
 from sillytherin_agent import config
-from sillytherin_agent.features.notebook import rules as risk
+from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.rules import (
     check,
     distribution_for,
@@ -15,7 +15,7 @@ BASELINE = 'import pandas as pd\ndf = pd.read_csv("data.csv")\ndf.describe()'
 
 
 # ---- Risk check · unit
-# Baseline: Given `risk.check` · When it reads `df = pd.read_csv("data.csv"); df.describe()`
+# Baseline: Given `notebook_rules.check` · When it reads `df = pd.read_csv("data.csv"); df.describe()`
 
 
 def test_normal_data_code_is_safe():
@@ -52,18 +52,18 @@ def test_danger_words_in_strings_are_safe():
 
 
 def test_shell_line_is_risky():
-    assert check("!rm -rf data") == [risk.SHELL]
-    assert check("files = !ls") == [risk.SHELL]
+    assert check("!rm -rf data") == [notebook_rules.SHELL]
+    assert check("files = !ls") == [notebook_rules.SHELL]
 
 
 def test_bash_cell_magic_is_risky():
-    assert check("%%bash\nrm -rf data") == [risk.SHELL]
+    assert check("%%bash\nrm -rf data") == [notebook_rules.SHELL]
 
 
 def test_subprocess_and_os_system_are_risky():
-    assert risk.SHELL in check('import subprocess\nsubprocess.run(["ls"])')
-    assert risk.SHELL in check('import os\nos.system("ls")')
-    assert risk.SHELL in check('from os import popen\npopen("ls")')
+    assert notebook_rules.SHELL in check('import subprocess\nsubprocess.run(["ls"])')
+    assert notebook_rules.SHELL in check('import os\nos.system("ls")')
+    assert notebook_rules.SHELL in check('from os import popen\npopen("ls")')
 
 
 @pytest.mark.parametrize(
@@ -75,7 +75,7 @@ def test_subprocess_and_os_system_are_risky():
     ],
 )
 def test_deleting_files_is_risky(code):
-    assert risk.DELETES in check(code)
+    assert notebook_rules.DELETES in check(code)
 
 
 @pytest.mark.parametrize(
@@ -87,7 +87,7 @@ def test_deleting_files_is_risky(code):
     ],
 )
 def test_moving_files_is_risky(code):
-    assert risk.MOVES in check(code)
+    assert notebook_rules.MOVES in check(code)
 
 
 @pytest.mark.parametrize(
@@ -100,12 +100,12 @@ def test_moving_files_is_risky(code):
     ],
 )
 def test_write_outside_work_dir_is_risky(code):
-    assert risk.WRITES_OUTSIDE in check(code)
+    assert notebook_rules.WRITES_OUTSIDE in check(code)
 
 
 def test_package_install_is_risky():
-    assert check("%pip install requests") == [risk.INSTALLS]
-    assert risk.INSTALLS in check("!pip install requests")
+    assert check("%pip install requests") == [notebook_rules.INSTALLS]
+    assert notebook_rules.INSTALLS in check("!pip install requests")
 
 
 @pytest.mark.parametrize(
@@ -120,7 +120,7 @@ def test_package_install_is_risky():
 )
 def test_dynamic_code_is_risky(code):
     # Demonstrates: obfuscation is caught
-    assert risk.HIDDEN_CODE in check(code)
+    assert notebook_rules.HIDDEN_CODE in check(code)
 
 
 @pytest.mark.parametrize(
@@ -132,7 +132,7 @@ def test_dynamic_code_is_risky(code):
     ],
 )
 def test_low_level_access_is_risky(code):
-    assert risk.LOW_LEVEL in check(code)
+    assert notebook_rules.LOW_LEVEL in check(code)
 
 
 @pytest.mark.parametrize(
@@ -144,32 +144,34 @@ def test_low_level_access_is_risky(code):
     ],
 )
 def test_upload_is_risky(code):
-    assert risk.SENDS_DATA in check(code)
+    assert notebook_rules.SENDS_DATA in check(code)
 
 
 def test_unparseable_code_is_risky():
     # Demonstrates: unknown means ask
-    assert check("def (:") == [risk.UNPARSEABLE]
+    assert check("def (:") == [notebook_rules.UNPARSEABLE]
 
 
 def test_alias_import_is_still_caught():
     # Demonstrates: simple renames don't hide calls
-    assert risk.SHELL in check('import subprocess as sp\nsp.run(["ls"])')
-    assert risk.DELETES in check('from shutil import rmtree as nuke\nnuke("data")')
+    assert notebook_rules.SHELL in check('import subprocess as sp\nsp.run(["ls"])')
+    assert notebook_rules.DELETES in check(
+        'from shutil import rmtree as nuke\nnuke("data")'
+    )
 
 
 # ---- Rerun check · unit
-# Baseline: Given `risk.rerun_reasons` · When it reads a CSV and draws it
+# Baseline: Given `notebook_rules.rerun_reasons` · When it reads a CSV and draws it
 
 DRAW = 'import seaborn as sns\ndf = pd.read_csv("a.csv")\nsns.histplot(df["x"])\nplt.show()'
 
 
 def after_baseline(line: str) -> list[str]:
-    return risk.rerun_reasons(f"{DRAW}\n{line}")
+    return notebook_rules.rerun_reasons(f"{DRAW}\n{line}")
 
 
 def test_reading_and_drawing_may_rerun():
-    assert risk.rerun_reasons(DRAW) == []
+    assert notebook_rules.rerun_reasons(DRAW) == []
     assert after_baseline("%matplotlib inline") == []
 
 
@@ -196,7 +198,7 @@ def test_changes_in_memory_may_rerun():
     ],
 )
 def test_reads_that_look_like_writes(line):
-    assert risk.rerun_reasons(line) == []
+    assert notebook_rules.rerun_reasons(line) == []
 
 
 def test_risk_check_is_unchanged():
@@ -204,7 +206,7 @@ def test_risk_check_is_unchanged():
 
 
 def test_table_export_is_found():
-    assert after_baseline('df.to_csv("a.csv")') == [risk.WRITES_FILES]
+    assert after_baseline('df.to_csv("a.csv")') == [notebook_rules.WRITES_FILES]
 
 
 @pytest.mark.parametrize(
@@ -223,7 +225,7 @@ def test_table_export_is_found():
     ],
 )
 def test_write_mode_is_found(line):
-    assert risk.rerun_reasons(line) == [risk.WRITES_FILES]
+    assert notebook_rules.rerun_reasons(line) == [notebook_rules.WRITES_FILES]
 
 
 @pytest.mark.parametrize(
@@ -243,15 +245,19 @@ def test_write_mode_is_found(line):
     ],
 )
 def test_writer_calls_are_found(line):
-    assert risk.WRITES_FILES in risk.rerun_reasons(line)
+    assert notebook_rules.WRITES_FILES in notebook_rules.rerun_reasons(line)
 
 
 def test_delete_is_found():
-    assert risk.DELETES in risk.rerun_reasons('import os\nos.remove("a")')
+    assert notebook_rules.DELETES in notebook_rules.rerun_reasons(
+        'import os\nos.remove("a")'
+    )
 
 
 def test_move_is_found():
-    assert risk.MOVES in risk.rerun_reasons('import os\nos.rename("a", "b")')
+    assert notebook_rules.MOVES in notebook_rules.rerun_reasons(
+        'import os\nos.rename("a", "b")'
+    )
 
 
 @pytest.mark.parametrize(
@@ -266,7 +272,7 @@ def test_move_is_found():
     ],
 )
 def test_database_change_is_found(line):
-    assert risk.rerun_reasons(line) == [risk.CHANGES_DATABASE]
+    assert notebook_rules.rerun_reasons(line) == [notebook_rules.CHANGES_DATABASE]
 
 
 @pytest.mark.parametrize(
@@ -280,12 +286,12 @@ def test_database_change_is_found(line):
     ],
 )
 def test_unreadable_query_is_found(line):
-    assert risk.rerun_reasons(line) == [risk.CHANGES_DATABASE]
+    assert notebook_rules.rerun_reasons(line) == [notebook_rules.CHANGES_DATABASE]
 
 
 @pytest.mark.parametrize("code", ["%sql DELETE FROM t", "%%sql\nDELETE FROM t"])
 def test_sql_magic_is_found(code):
-    assert risk.CHANGES_DATABASE in risk.rerun_reasons(code)
+    assert notebook_rules.CHANGES_DATABASE in notebook_rules.rerun_reasons(code)
 
 
 @pytest.mark.parametrize(
@@ -299,12 +305,12 @@ def test_sql_magic_is_found(code):
     ],
 )
 def test_other_risks_still_ask(code):
-    assert risk.rerun_reasons(code) != []
+    assert notebook_rules.rerun_reasons(code) != []
 
 
 def test_write_inside_a_function_is_found():
     code = 'def f():\n    df.to_csv("a.csv")'
-    assert risk.rerun_reasons(code) == [risk.WRITES_FILES]
+    assert notebook_rules.rerun_reasons(code) == [notebook_rules.WRITES_FILES]
 
 
 @pytest.mark.parametrize(
@@ -319,12 +325,12 @@ def test_write_inside_a_function_is_found():
     ],
 )
 def test_magic_that_hides_code_is_found(code):
-    assert risk.UNPARSEABLE in risk.rerun_reasons(code)
+    assert notebook_rules.UNPARSEABLE in notebook_rules.rerun_reasons(code)
 
 
 def test_corrections_still_refuse_a_file_write():
     with pytest.raises(WorkspaceError):
-        risk.require_repeatable_correction("open('f', 'w')", "x = 1")
+        notebook_rules.require_repeatable_correction("open('f', 'w')", "x = 1")
 
 
 # ---- The recognised list · unit

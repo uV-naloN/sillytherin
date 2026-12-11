@@ -20,7 +20,7 @@ from sillytherin_agent.agent.tool_kit import (
     ToolArguments,
     ask_choice,
 )
-from sillytherin_agent.features.notebook import rules as risk
+from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.service import NotebookRunOutcome
 from sillytherin_agent.features.notebook.tools.protocols import (
     NotebookAccess,
@@ -70,8 +70,8 @@ async def ask_approval(code: str, reasons: list[str]) -> bool:
 def card_reasons(code: str, services: NotebookToolContext) -> list[str]:
     """In the user's own notebook the card also names what stops a rerun."""
     if getattr(services, "approve_every_run", False):
-        return risk.rerun_reasons(code)
-    return risk.check(code)
+        return notebook_rules.rerun_reasons(code)
+    return notebook_rules.check(code)
 
 
 def compilation_failure_result(error: CellCompilationError) -> tuple[str, str]:
