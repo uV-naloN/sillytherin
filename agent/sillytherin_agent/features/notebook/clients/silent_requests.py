@@ -1,4 +1,4 @@
-"""Silent user_expressions probes against a running Jupyter kernel (bindings and syntax compilation)."""
+"""Silent requests to a running Jupyter kernel: its bindings, a syntax check of a cell, and a quiet code run."""
 
 import asyncio
 import base64
