@@ -29,7 +29,6 @@ from sillytherin_agent.features.notebook.schemas import (
 )
 from sillytherin_agent.features.projects import constants as project_constants
 from sillytherin_agent.features.projects import service as project_service
-from sillytherin_agent.features.projects.models import ProjectRef
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
 log = logging.getLogger(__name__)
@@ -376,18 +375,6 @@ class NotebookService:
         props = await self.props(project_id)
         await self._push(project_id, props)
         return props
-
-    # ---- projects (bar under the message box) ----
-
-    async def list_projects(self) -> list[ProjectRef]:
-        return [
-            {"id": p.id, "name": p.name}
-            for p in project_service.list_projects(self.root)
-        ]
-
-    async def create_project(self, name: str) -> NotebookProps:
-        project = project_service.create_project(name, self.root)
-        return await self.props(project.id)
 
     # ---- model tools ----
 

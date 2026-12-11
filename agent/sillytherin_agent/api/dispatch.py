@@ -33,6 +33,7 @@ from sillytherin_agent.features.kaggle.service import (
 from sillytherin_agent.features.llm_provider.service import LlmProviderService
 from sillytherin_agent.features.notebook.schemas import NotebookProps
 from sillytherin_agent.features.notebook.service import NotebookService
+from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.features.projects.service import session_project
 from sillytherin_agent.features.provider_keys.service import ProviderKeyService
 from sillytherin_agent.features.web.service import SearchService
@@ -145,7 +146,7 @@ class PanelActions:
             return (await self.my_kaggle_datasets.list_owned()).to_page()
         if name == "nb_list_projects":
             return {
-                "projects": await self.notebook.list_projects(),
+                "projects": project_service.list_project_refs(self.notebook.root),
                 "current": self.project_for(session),
             }
         session_action = project_handlers.PANEL_ACTIONS.get(name)
