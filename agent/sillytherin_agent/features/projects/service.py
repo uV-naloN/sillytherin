@@ -11,7 +11,7 @@ from sillytherin_agent.features.projects.constants import (
     PROJECT_GENERATION_KEY,
     PROJECT_KEY,
 )
-from sillytherin_agent.features.projects.models import Project
+from sillytherin_agent.features.projects.models import Project, ProjectRef
 
 
 class ProjectSession(Protocol):
@@ -28,6 +28,11 @@ def create_project(
 
 def list_projects(root: Path | None = None) -> list[Project]:
     return repository.list_projects(root)
+
+
+def list_project_refs(root: Path | None = None) -> list[ProjectRef]:
+    """Each project's id and name, for the project bar."""
+    return [{"id": p.id, "name": p.name} for p in repository.list_projects(root)]
 
 
 def get_project(project_id: str, root: Path | None = None) -> Project:

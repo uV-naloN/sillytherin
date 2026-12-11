@@ -32,7 +32,6 @@ from sillytherin_agent.features.notebook.models import (
     NotebookBindings,
     RunResult,
 )
-from sillytherin_agent.features.notebook.rules import distribution_for
 from sillytherin_agent.features.notebook.service import NotebookService
 from sillytherin_agent.features.provider_keys.repository import SqlProviderKeys
 from sillytherin_agent.features.provider_keys.service import ProviderKeyService
@@ -109,12 +108,14 @@ class FakeKernels:
             missing_module_name(error.get("ename"), error.get("evalue")),
         )
 
-    async def install_package(self, project_id: str, module: str) -> InstallOutcome:
-        self.installs.append(module)
+    async def install_package(
+        self, project_id: str, distribution: str
+    ) -> InstallOutcome:
+        self.installs.append(distribution)
         if self.on_install is not None:
-            self.on_install(module)
+            self.on_install(distribution)
         return self.install_results.get(
-            module, InstallOutcome(True, distribution_for(module) or module)
+            distribution, InstallOutcome(True, distribution)
         )
 
     async def variables(self, project_id):

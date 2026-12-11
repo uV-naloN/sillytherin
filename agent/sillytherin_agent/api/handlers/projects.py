@@ -28,8 +28,9 @@ async def switch_project(
 async def create_and_switch(
     notebook: NotebookService, session: ChatState, name: str
 ) -> NotebookProps:
-    props = await notebook.create_project(name)
-    set_active_project(session, props["project"]["id"])
+    project = project_service.create_project(name, notebook.root)
+    props = await notebook.props(project.id)
+    set_active_project(session, project.id)
     return props
 
 

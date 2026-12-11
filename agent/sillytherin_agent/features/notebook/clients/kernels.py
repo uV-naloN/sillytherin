@@ -12,34 +12,35 @@ import asyncio
 import hashlib
 import json
 import logging
-import queue
 import secrets
 import shutil
 import subprocess
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 
-import nbformat
 from jupyter_client.asynchronous import AsyncKernelClient
-from nbformat import NotebookNode
 
 from sillytherin_agent import config
-from sillytherin_agent.features.datasets.constants import KERNEL_POOL_ROOT, VIEWS_DIR
-from sillytherin_agent.features.notebook.clients.bindings import (
-    missing_global_name,
-    missing_module_name,
-)
+from sillytherin_agent.features.datasets.constants import VIEWS_DIR
 from sillytherin_agent.features.notebook.clients.docker_cli import docker, free_ports
 from sillytherin_agent.features.notebook.clients.installs import (
     INSTALL_TIMEOUT,
-    PACKAGES_MOUNT,
     install_distribution,
     refresh_code,
 )
-from sillytherin_agent.features.notebook.clients.output_cap import OutputCap
-from sillytherin_agent.features.notebook.clients.probes import (
+from sillytherin_agent.features.notebook.clients.kernel_container import (
+    CONN_DIR,
+    CONTAINER_PREFIX,
+    SCOPE_LABEL,
+    docker_run_arguments,
+)
+from sillytherin_agent.features.notebook.clients.kernel_session import (
+    Kernel,
+    OnOutput,
+    run_cell,
+)
+from sillytherin_agent.features.notebook.clients.silent_requests import (
     compile_cell_source,
     probe_bindings,
     run_silent,
@@ -51,52 +52,17 @@ from sillytherin_agent.features.notebook.models import (
     NotebookBindings,
     Reason,
     RunResult,
-    RunStatus,
 )
-from sillytherin_agent.features.notebook.rules.packages import distribution_for
 from sillytherin_agent.features.notebook.schemas import KernelStatus
 from sillytherin_agent.features.projects.constants import PACKAGES_DIR
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
 log = logging.getLogger(__name__)
 
-CONTAINER_PREFIX = "rc-kernel-"
-
-
-SCOPE_LABEL = "sillytherin.scope"  # which workspaces folder a container belongs to
-
-
-PROJECT_LABEL = "sillytherin.project"
-
-
-WORK_DIR = "/work"
-
-
-CONN_DIR = ".kernels"  # under workspaces_dir; not a valid project id, so never listed
-
-
 START_TIMEOUT = 60  # seconds for the container + kernel to be ready
 
 
-INTERRUPT_GRACE = 10  # seconds to wait for a cell to stop after SIGINT
-
-
 REFRESH_TIMEOUT = 10  # seconds for the silent request that adds a new package's path
-
-
-OnOutput = Callable[[NotebookNode], Awaitable[None]]
-
-
-@dataclass
-class Kernel:
-    container: str
-    client: AsyncKernelClient
-    conn_dir: Path
-    state: KernelStatus = "starting"
-    last_used: float = field(default_factory=time.monotonic)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # one request at a time
-    interrupted: bool = False
-    generation: str = field(default_factory=lambda: secrets.token_hex(16))
 
 
 class KernelRegistry:
@@ -277,55 +243,14 @@ class KernelRegistry:
         ports: tuple[int, ...],
     ) -> list[str]:
         """The `docker run` arguments for one kernel: /work read-write, /conn and the project's dataset view read-only."""
-        published = [arg for p in ports for arg in ("-p", f"127.0.0.1:{p}:{p}")]
-        return [
-            "run",
-            "-d",
-            "--rm",
-            "--init",
-            "--name",
+        return docker_run_arguments(
             name,
-            "--label",
-            f"{SCOPE_LABEL}={self.scope}",
-            "--label",
-            f"{PROJECT_LABEL}={project_id}",
-            "--user",
-            "1000",
-            "--read-only",
-            "--tmpfs",
-            "/tmp",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--memory",
-            str(self.docker.memory),
-            "--memory-swap",
-            str(self.docker.memory),
-            "--cpus",
-            str(self.docker.cpus),
-            "--pids-limit",
-            str(self.docker.pids_limit),
-            "--mount",
-            f"type=bind,source={mounts.files_dir},target={WORK_DIR}",
-            "--mount",
-            f"type=bind,source={mounts.conn_dir},target=/conn,readonly",
-            # Project links into the pool are relative and land here (datasets/pool.py)
-            "--mount",
-            f"type=bind,source={mounts.dataset_view_dir},target={KERNEL_POOL_ROOT},readonly",
-            # The project's own installed packages (clients/installs.py)
-            "--mount",
-            f"type=bind,source={mounts.packages_dir},target={PACKAGES_MOUNT}",
-            "-w",
-            WORK_DIR,
-            *published,
-            self.docker.image,
-            "python",
-            "-m",
-            "ipykernel_launcher",
-            "-f",
-            "/conn/kernel.json",
-        ]
+            project_id,
+            scope=self.scope,
+            settings=self.docker,
+            mounts=mounts,
+            ports=ports,
+        )
 
     async def _running(self, kernel: Kernel) -> bool:
         result = await docker(
@@ -356,118 +281,21 @@ class KernelRegistry:
     ) -> RunResult:
         """Run code, stream each output to on_output, interrupt at the time limit."""
         kernel = await self._kernel(project_id, files_dir)
-        async with kernel.lock:
-            kernel.state = "busy"
-            kernel.interrupted = False
-            kernel.last_used = time.monotonic()
-            capper = OutputCap(self.max_output_chars, self.max_image_kb)
-            outputs: list[NotebookNode] = []
-            error_name: str | None = None
-            missing_name: str | None = None
-            missing_module: str | None = None
-            timed_out = False
-            try:
-                msg_id = kernel.client.execute(
-                    code, store_history=True, allow_stdin=False
-                )
-                deadline = time.monotonic() + self.timeout_seconds
-                while True:
-                    now = time.monotonic()
-                    if not timed_out and now > deadline:
-                        timed_out = True
-                        await self.interrupt(project_id)
-                        deadline = now + INTERRUPT_GRACE
-                    elif timed_out and now > deadline:
-                        raise WorkspaceError(
-                            ErrorCode.KERNEL_DEAD,
-                            "The kernel stopped responding: press Restart.",
-                        )
-                    try:
-                        msg = await kernel.client.get_iopub_msg(timeout=1)
-                    except queue.Empty:  # nothing yet
-                        if not await self._running(kernel):
-                            kernel.state = "dead"
-                            raise WorkspaceError(
-                                ErrorCode.KERNEL_DEAD,
-                                "The kernel died (maybe out of memory): press Restart.",
-                            )
-                        continue
-                    except Exception as e:
-                        # A broken channel would otherwise look like "nothing yet" until the time limit
-                        kernel.state = "dead"
-                        raise WorkspaceError(
-                            ErrorCode.KERNEL_DEAD,
-                            "Lost the connection to the kernel: press Restart.",
-                        ) from e
-                    if msg.get("parent_header", {}).get("msg_id") != msg_id:
-                        continue
-                    kind = msg["msg_type"]
-                    if kind == "status" and msg["content"]["execution_state"] == "idle":
-                        break
-                    if kind in ("stream", "execute_result", "display_data", "error"):
-                        if kind == "error":
-                            error_name = msg["content"].get("ename")
-                            missing_name = missing_global_name(
-                                error_name, msg["content"].get("evalue")
-                            )
-                            missing_module = missing_module_name(
-                                error_name, msg["content"].get("evalue")
-                            )
-                        out = capper.fit(nbformat.v4.output_from_msg(msg))
-                        if out is None:
-                            continue
-                        if (
-                            out.output_type == "stream"
-                            and outputs
-                            and outputs[-1].output_type == "stream"
-                            and outputs[-1].name == out.name
-                        ):
-                            outputs[
-                                -1
-                            ].text += out.text  # join printed lines into one output
-                        else:
-                            outputs.append(out)
-                        await on_output(out)
-                    if kind == "clear_output":
-                        outputs.clear()
-                while True:  # skip any stray reply that isn't for this request
-                    reply = await kernel.client.get_shell_msg(timeout=10)
-                    if reply.get("parent_header", {}).get("msg_id") == msg_id:
-                        break
-                content = reply["content"]
-                count = content.get("execution_count")
-                if timed_out:
-                    status: RunStatus = "timeout"
-                    outputs.append(
-                        nbformat.v4.new_output(
-                            "stream",
-                            name="stderr",
-                            text=f"[Timed out after {self.timeout_seconds} s]\n",
-                        )
-                    )
-                elif kernel.interrupted:
-                    status = "interrupted"
-                else:
-                    status = "done" if content.get("status") == "ok" else "error"
-                return RunResult(
-                    status,
-                    count,
-                    outputs,
-                    error_name,
-                    kernel.generation,
-                    missing_name,
-                    missing_module,
-                )
-            finally:
-                if kernel.state == "busy":
-                    kernel.state = "idle"
-                kernel.last_used = time.monotonic()
+        return await run_cell(
+            kernel,
+            code,
+            on_output,
+            timeout_seconds=self.timeout_seconds,
+            max_output_chars=self.max_output_chars,
+            max_image_kb=self.max_image_kb,
+            interrupt=lambda: self.interrupt(project_id),
+            is_running=lambda: self._running(kernel),
+        )
 
-    async def install_package(self, project_id: str, module: str) -> InstallOutcome:
-        """Look the module up in the recognised list and install it; never raises."""
-        distribution = distribution_for(module)
-        if distribution is None:
-            return InstallOutcome(False, "", Reason.NOT_RECOGNISED)
+    async def install_package(
+        self, project_id: str, distribution: str
+    ) -> InstallOutcome:
+        """Install a distribution into the project's container; never raises. The caller decides what may install."""
         kernel = self._kernels.get(project_id)
         if kernel is None or kernel.state == "dead":
             return InstallOutcome(False, distribution, Reason.UNAVAILABLE)

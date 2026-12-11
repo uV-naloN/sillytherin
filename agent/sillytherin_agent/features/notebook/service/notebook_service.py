@@ -11,7 +11,7 @@ from nbformat import NotebookNode
 
 from sillytherin_agent import config
 from sillytherin_agent.features.datasets.schemas import DatasetProps
-from sillytherin_agent.features.notebook import repository as store
+from sillytherin_agent.features.notebook import repository
 from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.clients import KernelRegistry
 from sillytherin_agent.features.notebook.models import (
@@ -29,7 +29,6 @@ from sillytherin_agent.features.notebook.schemas import (
 )
 from sillytherin_agent.features.projects import constants as project_constants
 from sillytherin_agent.features.projects import service as project_service
-from sillytherin_agent.features.projects.models import ProjectRef
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
 log = logging.getLogger(__name__)
@@ -158,12 +157,12 @@ class NotebookService:
     ) -> NotebookProps:
         """Load, check the version, apply `change`, bump, save, push."""
         async with self._edit_lock(pid):
-            nb = store.load_notebook(pid, self.root)
+            nb = repository.load_notebook(pid, self.root)
             if version is not None and version != notebook_rules.get_version(nb):
                 raise WorkspaceError(ErrorCode.STALE, "Notebook changed, reloaded.")
             change(nb)
             notebook_rules.bump_version(nb)
-            store.save_notebook(pid, nb, self.root)
+            repository.save_notebook(pid, nb, self.root)
             props = self._props(pid, nb)
         await self._push(pid, props)
         return props
@@ -174,7 +173,7 @@ class NotebookService:
         self, project_id: str, error: WorkspaceError | None = None
     ) -> NotebookProps:
         """Current state of a project's notebook for the panel."""
-        nb = store.load_notebook(project_id, self.root)
+        nb = repository.load_notebook(project_id, self.root)
         return self._props(project_id, nb, error)
 
     # ---- editing (all check `version`) ----
@@ -274,7 +273,7 @@ class NotebookService:
             async with self._run_lock(pid):
                 self._queued[pid].remove(cell_id)
                 async with self._edit_lock(pid):
-                    nb = store.load_notebook(pid, self.root)
+                    nb = repository.load_notebook(pid, self.root)
                     try:
                         code = text_of(notebook_rules.find_cell(nb, cell_id).source)
                     except WorkspaceError:
@@ -353,7 +352,7 @@ class NotebookService:
 
     async def run_all(self, project_id: str, version: int) -> NotebookProps:
         """Run code cells top to bottom, skip notes, stop at the first error."""
-        nb = store.load_notebook(project_id, self.root)
+        nb = repository.load_notebook(project_id, self.root)
         if version != notebook_rules.get_version(nb):
             raise WorkspaceError(ErrorCode.STALE, "Notebook changed, reloaded.")
         for cell_id in [c.id for c in nb.cells if c.cell_type == "code"]:
@@ -377,18 +376,6 @@ class NotebookService:
         await self._push(project_id, props)
         return props
 
-    # ---- projects (bar under the message box) ----
-
-    async def list_projects(self) -> list[ProjectRef]:
-        return [
-            {"id": p.id, "name": p.name}
-            for p in project_service.list_projects(self.root)
-        ]
-
-    async def create_project(self, name: str) -> NotebookProps:
-        project = project_service.create_project(name, self.root)
-        return await self.props(project.id)
-
     # ---- model tools ----
 
     async def read_for_model(
@@ -400,7 +387,7 @@ class NotebookService:
             if max_chars is None
             else max_chars
         )
-        notebook = store.load_notebook(project_id, self.root)
+        notebook = repository.load_notebook(project_id, self.root)
         generation = self.kernels.generation(project_id)
         bindings = (
             await self.kernels.notebook_bindings(project_id)
@@ -444,7 +431,7 @@ class NotebookService:
             return None
         if self.kernels.generation(project_id) != generation:
             return None
-        notebook = store.load_notebook(project_id, self.root)
+        notebook = repository.load_notebook(project_id, self.root)
         if has_old_definition(notebook, cell_id, generation, name):
             return NotebookRunOutcome.RESTART_REQUIRED
         return None
@@ -453,7 +440,7 @@ class NotebookService:
         self, project_id: str, cell_id: str, source: str, version: int
     ) -> str | NotebookRunOutcome:
         async with self._edit_lock(project_id):
-            notebook = store.load_notebook(project_id, self.root)
+            notebook = repository.load_notebook(project_id, self.root)
             if type(version) is not int or version != notebook_rules.get_version(
                 notebook
             ):
@@ -508,9 +495,7 @@ class NotebookService:
             if installs >= MAX_RERUNS:
                 notes.failed = (distribution, Reason.LIMIT)
                 break
-            outcome = await self.kernels.install_package(
-                project_id, result.missing_module
-            )
+            outcome = await self.kernels.install_package(project_id, distribution)
             installs += 1
             if not outcome.ok:
                 notes.failed = (distribution, outcome.reason or Reason.FAILED)
@@ -550,5 +535,5 @@ class NotebookService:
         outcome = await self.diagnose_failed_cell(project_id, cell_id, result)
         if outcome is not None:
             return outcome
-        notebook = store.load_notebook(project_id, self.root)
+        notebook = repository.load_notebook(project_id, self.root)
         return render_run_result(result, cell_id, notebook_rules.get_version(notebook))

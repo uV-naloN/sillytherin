@@ -195,3 +195,13 @@ def test_duplicate_project_slug_is_refused_by_the_database(root):
         insert_project_row(root, "default")
 
     assert project_rows(root) == [("default", "Default")]
+
+
+def test_project_bar_lists_each_project_id_and_name(root):
+    # Demonstrates: the bar gets plain id and name pairs, not project records
+    first = project_service.create_project("Tokyo housing", root)
+    second = project_service.create_project("Other", root)
+    refs = project_service.list_project_refs(root)
+    assert {"id": first.id, "name": "Tokyo housing"} in refs
+    assert {"id": second.id, "name": "Other"} in refs
+    assert all(set(ref) == {"id", "name"} for ref in refs)

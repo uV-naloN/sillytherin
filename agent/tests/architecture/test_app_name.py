@@ -10,7 +10,7 @@ from sillytherin_agent.db import engine as db
 from sillytherin_agent.features.datasets.clients import catalogs as sources
 from sillytherin_agent.features.datasets.tools import search as dataset_search
 from sillytherin_agent.features.kaggle.clients.callback import CONNECTED_PAGE
-from sillytherin_agent.features.notebook.clients.kernels import (
+from sillytherin_agent.features.notebook.clients.kernel_container import (
     PROJECT_LABEL,
     SCOPE_LABEL,
 )
