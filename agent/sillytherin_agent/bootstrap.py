@@ -66,13 +66,14 @@ from sillytherin_agent.features.llm_provider.service import LlmProviderService
 from sillytherin_agent.features.notebook.clients import KernelRegistry
 from sillytherin_agent.features.notebook.schemas import NotebookProps
 from sillytherin_agent.features.notebook.service import NotebookService, ProjectRunLocks
+from sillytherin_agent.features.notebook.tools import edit as notebook_edit
 from sillytherin_agent.features.notebook.tools import read as notebook_read
 from sillytherin_agent.features.notebook.tools import run as notebook_run
 from sillytherin_agent.features.notebook.tools.protocols import (
     ApproveRun,
     NotebookAccess,
 )
-from sillytherin_agent.features.notebook.tools.write_rules import (
+from sillytherin_agent.features.notebook.tools.write_guards import (
     RESTART_REPLY,
     NotebookBatchGuard,
     StopOnNotebookRestart,
@@ -109,7 +110,7 @@ WORKSPACE_TOOLS: tuple[BaseTool, ...] = tuple(
     for native_tool in (
         notebook_read.notebook_read,
         notebook_run.notebook_run,
-        notebook_run.notebook_edit,
+        notebook_edit.notebook_edit,
         dataset_download.dataset_download,
         dataset_list.dataset_list,
         dataset_delete.dataset_delete,
@@ -124,7 +125,7 @@ _STEP_TITLE_FUNCTIONS = (
     dataset_search.step_title,
     notebook_read.step_title,
     notebook_run.step_title,
-    notebook_run.edit_step_title,
+    notebook_edit.step_title,
     dataset_download.step_title,
     dataset_list.step_title,
     dataset_delete.step_title,

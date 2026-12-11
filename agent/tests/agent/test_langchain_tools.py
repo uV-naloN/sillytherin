@@ -44,6 +44,7 @@ from sillytherin_agent.features.datasets.tools import (
 )
 from sillytherin_agent.features.notebook import repository as store
 from sillytherin_agent.features.notebook.service import NotebookService
+from sillytherin_agent.features.notebook.tools import edit as notebook_edit
 from sillytherin_agent.features.notebook.tools import read as notebook_read
 from sillytherin_agent.features.notebook.tools import run as notebook_run
 from sillytherin_agent.features.projects import service as project_service
@@ -94,7 +95,7 @@ TOOL_CASES = (
     (notebook_read.notebook_read, {}),
     (notebook_run.notebook_run, {"code": "df.head()"}),
     (
-        notebook_run.notebook_edit,
+        notebook_edit.notebook_edit,
         {"cell_id": "failed-cell", "code": "df.tail()", "version": 2},
     ),
     (

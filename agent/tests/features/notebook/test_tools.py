@@ -19,6 +19,7 @@ from sillytherin_agent.features.notebook.models import NotebookBindings, RunResu
 from sillytherin_agent.features.notebook.schemas import NotebookProps
 from sillytherin_agent.features.notebook.service import NotebookService
 from sillytherin_agent.features.notebook.service.page_notebook import PageNotebook
+from sillytherin_agent.features.notebook.tools import edit as notebook_edit
 from sillytherin_agent.features.notebook.tools import read as notebook_read
 from sillytherin_agent.features.notebook.tools import run as notebook_run
 from sillytherin_agent.features.projects import service as project_service
@@ -982,7 +983,7 @@ def test_correction_rejects_invalid_versions(
     before = store.load_notebook(project_id, root)
     result = run(
         call_tool(
-            notebook_run.notebook_edit,
+            notebook_edit.notebook_edit,
             {
                 "cell_id": cell_id,
                 "code": "len(data)",
@@ -1041,7 +1042,7 @@ def test_failed_correction_preflight_preserves_cell(
     fake_kernels.compilation_error = CellCompilationError("invalid syntax", 1)
     result = run(
         call_tool(
-            notebook_run.notebook_edit,
+            notebook_edit.notebook_edit,
             {
                 "cell_id": cell_id,
                 "code": "len(data)",
@@ -1118,7 +1119,7 @@ def test_correction_obeys_manual_run_setting(
     approve = Approver(False)
     result = run(
         call_tool(
-            notebook_run.notebook_edit,
+            notebook_edit.notebook_edit,
             {
                 "cell_id": cell_id,
                 "code": "len(data)",
@@ -1266,7 +1267,7 @@ def test_correction_card_lists_it_too():
     approve = Approver(False)
     services = fake_services(approve_run=approve, approve_every_run=True)
     arguments = {"cell_id": "c1", "code": WRITE, "version": 1}
-    run(call_tool(notebook_run.notebook_edit, arguments, services))
+    run(call_tool(notebook_edit.notebook_edit, arguments, services))
     assert notebook_rules.WRITES_FILES in approve.asked[0]
 
 
@@ -1313,4 +1314,4 @@ def test_an_explicit_install_command_still_asks(code):
 
 def test_the_tools_take_no_package_argument():
     assert set(notebook_run.notebook_run.args) == {"code"}
-    assert set(notebook_run.notebook_edit.args) == {"cell_id", "code", "version"}
+    assert set(notebook_edit.notebook_edit.args) == {"cell_id", "code", "version"}
