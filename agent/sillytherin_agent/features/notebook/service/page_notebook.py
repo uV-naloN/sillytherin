@@ -17,7 +17,7 @@ from sillytherin_agent.features.notebook.service.model_context import (
     fit_notebook_context,
 )
 from sillytherin_agent.features.notebook.service.outputs import trim
-from sillytherin_agent.features.notebook.service.runs import NotebookRunOutcome
+from sillytherin_agent.features.notebook.service.run_outcome import NotebookRunOutcome
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
 PageCall = Callable[

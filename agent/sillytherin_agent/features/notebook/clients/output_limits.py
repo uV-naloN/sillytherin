@@ -6,7 +6,7 @@ from nbformat import NotebookNode
 TRUNCATED = "\n[output truncated]\n"
 
 
-class OutputCap:
+class OutputLimits:
     """Keeps a run's outputs inside the size limits."""
 
     def __init__(self, max_chars: int, max_image_kb: int):

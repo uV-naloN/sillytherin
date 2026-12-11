@@ -1,7 +1,6 @@
-"""Run locks and the outcome of a model-started run."""
+"""One run lock per project."""
 
 import asyncio
-from enum import Enum
 
 
 class ProjectRunLocks:
@@ -10,7 +9,3 @@ class ProjectRunLocks:
 
     def for_project(self, project_id: str) -> asyncio.Lock:
         return self._locks.setdefault(project_id, asyncio.Lock())
-
-
-class NotebookRunOutcome(Enum):
-    RESTART_REQUIRED = "restart_required"
