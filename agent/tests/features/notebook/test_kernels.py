@@ -21,13 +21,13 @@ from sillytherin_agent.features.notebook import repository as store
 from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.clients import kernels
 from sillytherin_agent.features.notebook.clients.docker_cli import run_docker
-from sillytherin_agent.features.notebook.clients.kernel_container import SCOPE_LABEL
-from sillytherin_agent.features.notebook.clients.kernels import KernelRegistry
-from sillytherin_agent.features.notebook.models import (
+from sillytherin_agent.features.notebook.clients.kernel_container import (
+    SCOPE_LABEL,
     ContainerMounts,
     DockerSettings,
-    Reason,
 )
+from sillytherin_agent.features.notebook.clients.kernels import KernelRegistry
+from sillytherin_agent.features.notebook.models import Reason
 from sillytherin_agent.features.notebook.service import NotebookService, output_props
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.shared.errors import (

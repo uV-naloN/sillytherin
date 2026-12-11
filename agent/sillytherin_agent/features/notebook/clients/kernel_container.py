@@ -1,8 +1,32 @@
-"""The `docker run` command line of one kernel container, and the names it carries."""
+"""The `docker run` command line of one kernel container, its settings and mounts, and the names it carries."""
 
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from sillytherin_agent import config
 from sillytherin_agent.features.datasets.constants import KERNEL_POOL_ROOT
 from sillytherin_agent.features.notebook.clients.installs import PACKAGES_MOUNT
-from sillytherin_agent.features.notebook.models import ContainerMounts, DockerSettings
+
+
+@dataclass
+class DockerSettings:
+    image: str = field(default_factory=lambda: config.settings().docker_image)
+    memory: str = field(default_factory=lambda: config.settings().docker_memory)
+    cpus: float = field(default_factory=lambda: config.settings().docker_cpus)
+    pids_limit: int = field(default_factory=lambda: config.settings().docker_pids_limit)
+
+
+@dataclass
+class ContainerMounts:
+    """Host folders bound into a kernel container."""
+
+    files_dir: Path  # → /work, read-write
+    conn_dir: Path  # → /conn, read-only
+    dataset_view_dir: (
+        Path  # → /.dataset-pool, read-only; only the project's own datasets
+    )
+    packages_dir: Path  # → /packages, read-write; the project's own installs
+
 
 CONTAINER_PREFIX = "rc-kernel-"
 

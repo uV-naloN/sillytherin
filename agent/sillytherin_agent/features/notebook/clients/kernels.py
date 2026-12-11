@@ -33,6 +33,8 @@ from sillytherin_agent.features.notebook.clients.kernel_container import (
     CONN_DIR,
     CONTAINER_PREFIX,
     SCOPE_LABEL,
+    ContainerMounts,
+    DockerSettings,
     docker_run_arguments,
 )
 from sillytherin_agent.features.notebook.clients.kernel_session import (
@@ -46,8 +48,6 @@ from sillytherin_agent.features.notebook.clients.silent_requests import (
     run_silent,
 )
 from sillytherin_agent.features.notebook.models import (
-    ContainerMounts,
-    DockerSettings,
     InstallOutcome,
     NotebookBindings,
     Reason,

@@ -4,11 +4,11 @@ The project notebook: editing cells, running them in a per-project Docker kernel
 
 | Folder or file            | Holds                                                                                                                                                      |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `models.py`, `schemas.py` | run results, bindings, install outcomes and package notes, Docker settings and mounts; panel props and frames                                              |
+| `models.py`, `schemas.py` | run results, bindings, install outcomes and package notes; panel props and frames                                              |
 | `rules/`                  | `code_check` (risky code), `repeatable` (rerunning failed calculations), `cells` (editing cells and their metadata), `packages` (which imports may install) |
 | `service/`                | `NotebookService` (`notebook_service`), `outputs`, `model_context`, `recovery`, `runs`, `page_notebook` (the notebook open in the user's JupyterLab)       |
 | `repository.py`           | reading and editing the notebook files in project folders                                                                                                  |
-| `clients/`                | `kernels` (the registry: one container per project), `kernel_container` (the `docker run` command), `kernel_session` (one kernel and running a cell on it), `docker_cli`, `installs` (pip in the container), `silent_requests` (silent requests to a running kernel), `bindings`, `output_cap` |
+| `clients/`                | `kernels` (the registry: one container per project), `kernel_container` (the `docker run` command, its settings and mounts), `kernel_session` (one kernel and running a cell on it), `docker_cli`, `installs` (pip in the container), `silent_requests` (silent requests to a running kernel), `bindings`, `output_cap` |
 | `tools/`                  | `notebook_read`, `notebook_edit`, `notebook_run`, `protocols` (what the tools need), and the write rules as middleware                                     |
 
 **Uses:** datasets, projects. **Tests:** `tests/features/notebook/`.
