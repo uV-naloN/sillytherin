@@ -13,7 +13,7 @@ from sillytherin_agent import config
 from sillytherin_agent.db import engine as db
 from sillytherin_agent.features.chat_history.models import chat_messages
 from sillytherin_agent.features.notebook.clients import KernelRegistry
-from sillytherin_agent.features.notebook.clients.kernels import ContainerMounts
+from sillytherin_agent.features.notebook.models import ContainerMounts
 from sillytherin_agent.features.provider_keys.constants import PROVIDER_IDS
 from sillytherin_agent.features.provider_keys.repository import SqlProviderKeys
 from sillytherin_agent.features.provider_keys.service import ProviderKeyService

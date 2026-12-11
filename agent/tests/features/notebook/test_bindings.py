@@ -12,7 +12,8 @@ from sillytherin_agent.features.notebook.clients.bindings import (
     decode_notebook_bindings,
     missing_module_name,
 )
-from sillytherin_agent.features.notebook.clients.kernels import Kernel, KernelRegistry
+from sillytherin_agent.features.notebook.clients.kernel_session import Kernel
+from sillytherin_agent.features.notebook.clients.kernels import KernelRegistry
 
 
 class ProbeClient:

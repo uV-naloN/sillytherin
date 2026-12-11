@@ -21,10 +21,8 @@ from sillytherin_agent.features.notebook import repository as store
 from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.clients import kernels
 from sillytherin_agent.features.notebook.clients.docker_cli import run_docker
-from sillytherin_agent.features.notebook.clients.kernels import (
-    SCOPE_LABEL,
-    KernelRegistry,
-)
+from sillytherin_agent.features.notebook.clients.kernel_container import SCOPE_LABEL
+from sillytherin_agent.features.notebook.clients.kernels import KernelRegistry
 from sillytherin_agent.features.notebook.models import (
     ContainerMounts,
     DockerSettings,
