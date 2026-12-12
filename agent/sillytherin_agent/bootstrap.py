@@ -294,7 +294,7 @@ class TurnToolContext:
     workspace: WorkspaceAccess | None = (
         None  # lists the open folder; None only in tests that need no listing
     )
-    approve_every_run: bool = False  # the notebook is the user's own (JupyterLab): every run is asked first, whatever the settings
+    users_notebook: bool = False  # the notebook is the user's own (JupyterLab)
 
 
 class TurnDatasets(DatasetAccess, Protocol):
@@ -319,7 +319,7 @@ def build_tool_context_factory(
             session_id=chat.session_id,
             pasted_links=find_pasted_links(chat.get(HISTORY_KEY) or []),
             approve_run=notebook_run.ask_approval,
-            approve_every_run=page_notebook is not None,
+            users_notebook=page_notebook is not None,
             approve_download=dataset_download.ask_approval,
             confirm_retry=dataset_download.ask_retry,
             approve_delete=dataset_delete.ask_approval,

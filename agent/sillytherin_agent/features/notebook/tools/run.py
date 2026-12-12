@@ -29,6 +29,7 @@ from sillytherin_agent.features.notebook.tools.protocols import (
 from sillytherin_agent.shared.errors import CellCompilationError, WorkspaceError
 
 DECLINED = "User declined to run this code."
+NOT_ASSISTANT_CELL = "corrects a cell you wrote or changed"
 
 
 def undescribed_named_in(
@@ -67,9 +68,20 @@ async def ask_approval(code: str, reasons: list[str]) -> bool:
     return await ask_choice(question, RUN_OR_SKIP, RUN_CHOICE)
 
 
+def needs_card(reasons: list[str], users_notebook: bool) -> bool:
+    """Whether to show the approval card: automatic running is off, or a finding to show.
+
+    The risky-code setting only applies to the built-in notebook; in JupyterLab a finding always asks.
+    """
+    settings = config.settings()
+    if not settings.model_auto_run:
+        return True
+    return bool(reasons) and (users_notebook or settings.risky_code_needs_approval)
+
+
 def card_reasons(code: str, services: NotebookToolContext) -> list[str]:
     """In the user's own notebook the card also names what stops a rerun."""
-    if getattr(services, "approve_every_run", False):
+    if getattr(services, "users_notebook", False):
         return notebook_rules.rerun_reasons(code)
     return notebook_rules.check(code)
 
@@ -116,10 +128,8 @@ async def notebook_run(
     """
     services = runtime.context
     risk_reasons = card_reasons(code, services)
-    needs_user_approval = (
-        (risk_reasons and config.settings().risky_code_needs_approval)
-        or not config.settings().model_auto_run
-        or getattr(services, "approve_every_run", False)
+    needs_user_approval = needs_card(
+        risk_reasons, getattr(services, "users_notebook", False)
     )
     if needs_user_approval and not await services.approve_run(code, risk_reasons):
         return DECLINED, f"```python\n{code}\n```\n\nSkipped."

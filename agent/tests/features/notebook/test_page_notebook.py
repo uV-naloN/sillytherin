@@ -10,7 +10,7 @@ from sillytherin_agent.features.notebook.service.page_notebook import (
     RERUN_NEEDED_LINE,
     PageNotebook,
 )
-from sillytherin_agent.shared.errors import WorkspaceError
+from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
 
 class FakeOutbox:
@@ -276,3 +276,47 @@ def test_only_a_true_rerun_needed_adds_a_line():
 
 def test_no_line_without_findings():
     assert text_for("x = 1", rerun_needed=True) == MISSING_TEXT
+
+
+# ---- Asking the page who owns a cell · unit
+# Baseline: Given PageNotebook(call) that records (op, args) and answers {"assistant_unedited": true}
+
+
+def ownership_for(answer):
+    """What `assistant_owns` returns for the page's answer (an exception is raised by the page call)."""
+    calls = []
+
+    async def call(op, args):
+        calls.append((op, args))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return run(PageNotebook(call).assistant_owns("9c1e")), calls
+
+
+def test_asks_the_page_who_owns_a_cell():
+    owned, calls = ownership_for({"assistant_unedited": True})
+    assert calls == [("ownership", {"cell_id": "9c1e"})]
+    assert owned is True
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"assistant_unedited": "yes"},
+        {"assistant_unedited": 1},
+        {"assistant_unedited": None},
+    ],
+)
+def test_only_true_means_owned(answer):
+    owned, _ = ownership_for(answer)
+    assert owned is False
+
+
+def test_failed_page_call_means_not_owned():
+    owned, _ = ownership_for(
+        WorkspaceError(ErrorCode.NOT_FOUND, "JupyterLab is not connected.")
+    )
+    assert owned is False

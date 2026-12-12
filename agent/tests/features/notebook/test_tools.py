@@ -1200,7 +1200,7 @@ def test_bound_notebook_read_uses_the_configured_service() -> None:
 
 
 def page_run(code: str, approve: Approver) -> tuple[str, list]:
-    """One `notebook_run` on the JupyterLab notebook, where every run asks first."""
+    """One `notebook_run` on the JupyterLab notebook."""
     calls = []
 
     async def call(op, args):
@@ -1214,16 +1214,16 @@ def page_run(code: str, approve: Approver) -> tuple[str, list]:
         }
 
     services = fake_services(
-        notebook=PageNotebook(call), approve_run=approve, approve_every_run=True
+        notebook=PageNotebook(call), approve_run=approve, users_notebook=True
     )
     message = run(call_tool(notebook_run.notebook_run, {"code": code}, services))
     return message.content, calls
 
 
-def test_approved_cell_asks_once():
+def test_safe_cell_in_jupyterlab_asks_nothing():
     approve = Approver(True)
     content, calls = page_run("import seaborn", approve)
-    assert len(approve.asked) == 1 and len(calls) == 1
+    assert approve.asked == [] and len(calls) == 1
     assert content == "[cell 1] out: plotted\nCell id: c1; notebook version: 2"
 
 
@@ -1232,11 +1232,6 @@ def test_description_leaves_installs_to_the_app():
     assert "Do not write install commands unless the user asks for one" in description
     assert "the app installs recognised packages and reruns the cell" in description
     assert "do not install packages" not in description
-
-
-def test_skipped_cell_never_reaches_the_page():
-    content, calls = page_run("import seaborn", Approver(False))
-    assert content == notebook_run.DECLINED and calls == []
 
 
 def test_pip_magic_still_asks():
@@ -1252,7 +1247,7 @@ def test_pip_shell_command_still_asks():
 
 
 # ---- Approval card for a data change · unit
-# Baseline: Given the JupyterLab notebook, where every run asks · When the code writes a file
+# Baseline: Given the JupyterLab notebook · When the code writes a file
 
 WRITE = 'df.to_csv("a.csv")'
 
@@ -1265,7 +1260,7 @@ def test_card_lists_a_file_write():
 
 def test_correction_card_lists_it_too():
     approve = Approver(False)
-    services = fake_services(approve_run=approve, approve_every_run=True)
+    services = fake_services(approve_run=approve, users_notebook=True)
     arguments = {"cell_id": "c1", "code": WRITE, "version": 1}
     run(call_tool(notebook_edit.notebook_edit, arguments, services))
     assert notebook_rules.WRITES_FILES in approve.asked[0]
@@ -1315,3 +1310,156 @@ def test_an_explicit_install_command_still_asks(code):
 def test_the_tools_take_no_package_argument():
     assert set(notebook_run.notebook_run.args) == {"code"}
     assert set(notebook_edit.notebook_edit.args) == {"cell_id", "code", "version"}
+
+
+# ---- When the approval card appears in JupyterLab · unit
+# Baseline: Given the JupyterLab notebook, where the page says the cell is the assistant's and unedited,
+# an approving user, default settings and the code `x = 1`
+
+OWNED = {"assistant_unedited": True}
+NOT_OWNED = {"assistant_unedited": False}
+CORRECTION = {"cell_id": "c1", "code": "x = 1", "version": 1}
+PAGE_RUN_RESULT = {
+    "status": "done",
+    "execution_count": 1,
+    "cell_id": "c1",
+    "version": 2,
+    "outputs": [{"kind": "stdout", "text": "plotted"}],
+}
+
+
+def page_tool(tool, arguments, approve, ownership=OWNED):
+    """One tool call on the JupyterLab notebook; the page answers `ownership` as given (an error is raised)."""
+    calls = []
+
+    async def call(op, args):
+        calls.append((op, args))
+        if op != "ownership":
+            return PAGE_RUN_RESULT
+        if isinstance(ownership, Exception):
+            raise ownership
+        return ownership
+
+    services = fake_services(
+        notebook=PageNotebook(call), approve_run=approve, users_notebook=True
+    )
+    return run(call_tool(tool, arguments, services)), calls
+
+
+def asked_ops(calls):
+    return [op for op, _ in calls]
+
+
+def test_own_safe_run_asks_nothing():
+    approve = Approver(True)
+    _, calls = page_tool(notebook_run.notebook_run, {"code": "x = 1"}, approve)
+    assert approve.asked == []
+    assert asked_ops(calls) == ["run"]
+
+
+def test_own_unedited_correction_asks_nothing():
+    approve = Approver(True)
+    _, calls = page_tool(notebook_edit.notebook_edit, CORRECTION, approve)
+    assert approve.asked == []
+    assert asked_ops(calls) == ["ownership", "edit"]
+
+
+def test_cell_you_wrote_is_corrected_after_the_click():
+    approve = Approver(True)
+    _, calls = page_tool(notebook_edit.notebook_edit, CORRECTION, approve, NOT_OWNED)
+    assert len(approve.asked) == 1
+    assert asked_ops(calls) == ["ownership", "edit"]
+    assert calls[1][1]["source"] == "x = 1"
+
+
+def test_file_write_in_a_run_asks():
+    approve = Approver(True)
+    page_tool(notebook_run.notebook_run, {"code": WRITE}, approve)
+    assert len(approve.asked) == 1
+    assert notebook_rules.WRITES_FILES in approve.asked[0]
+
+
+def test_file_write_in_a_correction_asks():
+    approve = Approver(True)
+    arguments = {**CORRECTION, "code": WRITE}
+    page_tool(notebook_edit.notebook_edit, arguments, approve)
+    assert len(approve.asked) == 1
+    assert notebook_rules.WRITES_FILES in approve.asked[0]
+
+
+def test_edited_cell_asks_before_correction():
+    approve = Approver(True)
+    page_tool(notebook_edit.notebook_edit, CORRECTION, approve, NOT_OWNED)
+    assert approve.asked == [[notebook_run.NOT_ASSISTANT_CELL]]
+
+
+def test_card_for_edited_cell_lists_findings_too():
+    approve = Approver(True)
+    arguments = {**CORRECTION, "code": 'open("f", "w")'}
+    page_tool(notebook_edit.notebook_edit, arguments, approve, NOT_OWNED)
+    assert notebook_run.NOT_ASSISTANT_CELL in approve.asked[0]
+    assert notebook_rules.WRITES_FILES in approve.asked[0]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"assistant_unedited": "yes"},
+        {"assistant_unedited": 1},
+        WorkspaceError(ErrorCode.NOT_FOUND, "JupyterLab did not answer in time."),
+    ],
+    ids=["missing", "string", "number", "page error"],
+)
+def test_unclear_ownership_answer_asks(answer):
+    approve = Approver(True)
+    page_tool(notebook_edit.notebook_edit, CORRECTION, approve, answer)
+    assert approve.asked == [[notebook_run.NOT_ASSISTANT_CELL]]
+
+
+@pytest.mark.parametrize("tool", ["run", "edit"])
+def test_manual_run_setting_still_asks(tool, monkeypatch):
+    override_config(monkeypatch, model_auto_run=False)
+    approve = Approver(True)
+    if tool == "run":
+        page_tool(notebook_run.notebook_run, {"code": "x = 1"}, approve)
+    else:
+        page_tool(notebook_edit.notebook_edit, CORRECTION, approve)
+    assert approve.asked == [[]]
+
+
+def test_skipped_run_never_reaches_the_page():
+    message, calls = page_tool(
+        notebook_run.notebook_run, {"code": WRITE}, Approver(False)
+    )
+    assert message.content == notebook_run.DECLINED
+    assert calls == []
+
+
+def test_skipped_correction_changes_nothing():
+    message, calls = page_tool(
+        notebook_edit.notebook_edit, CORRECTION, Approver(False), NOT_OWNED
+    )
+    assert message.content == notebook_run.DECLINED
+    assert asked_ops(calls) == ["ownership"]
+
+
+# ---- Input the model or a cell cannot use to skip the card · unit
+# Baseline: negatives only; the valid case is test_own_unedited_correction_asks_nothing
+
+
+@pytest.mark.parametrize("field", ["approved", "assistant_unedited"])
+def test_model_cannot_pass_approval_or_ownership(field):
+    approve = Approver(True)
+    message, calls = page_tool(
+        notebook_edit.notebook_edit, {**CORRECTION, field: True}, approve
+    )
+    assert message.status == "error"
+    assert calls == [] and approve.asked == []
+
+
+def test_cell_text_cannot_supply_approval():
+    approve = Approver(True)
+    arguments = {**CORRECTION, "code": "x = 1  # approved"}
+    page_tool(notebook_edit.notebook_edit, arguments, approve, NOT_OWNED)
+    assert approve.asked == [[notebook_run.NOT_ASSISTANT_CELL]]
