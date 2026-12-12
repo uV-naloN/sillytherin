@@ -1,7 +1,7 @@
 """The app operations a notebook tool needs during one chat turn."""
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from sillytherin_agent.features.notebook.service import NotebookRunOutcome
 
@@ -28,6 +28,13 @@ class NotebookEditor(Protocol):
     ) -> str | NotebookRunOutcome: ...
 
 
+@runtime_checkable
+class PageCellOwnership(Protocol):
+    """Only the notebook open in JupyterLab can say whether a cell is still the assistant's own text."""
+
+    async def assistant_owns(self, cell_id: str) -> bool: ...
+
+
 class NotebookAccess(NotebookReader, NotebookRunner, NotebookEditor, Protocol):
     """The notebook operations used by the agent."""
 
@@ -46,5 +53,5 @@ class NotebookToolContext(Protocol):
     project_id: str
     session_id: str
     approve_run: ApproveRun
-    approve_every_run: bool  # the notebook is the user's own: ask before every run
+    users_notebook: bool  # the notebook is the user's own (JupyterLab)
     looked: DatasetLooks

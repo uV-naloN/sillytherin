@@ -12,3 +12,5 @@ The project notebook: editing cells, running them in a per-project Docker kernel
 | `tools/`                  | `notebook_read`, `notebook_edit`, `notebook_run`, `protocols` (what the tools need), and `write_guards` (the write and restart rules as middleware)                                     |
 
 **Uses:** datasets, projects. **Tests:** `tests/features/notebook/`.
+
+**Approval in JupyterLab:** a run or correction shows the card only when the code check finds something, automatic running is off, or the cell is not the assistant's own unedited text (`PageNotebook.assistant_owns` asks the page). Any cell can still be corrected after the card.

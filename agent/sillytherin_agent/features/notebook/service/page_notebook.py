@@ -125,3 +125,11 @@ class PageNotebook:
         arguments = {"cell_id": cell_id, "source": source, "version": version}
         answer = await self._call("edit", {**arguments, "rerun": not findings})
         return render_page_run(answer, findings)
+
+    async def assistant_owns(self, cell_id: str) -> bool:
+        """Whether the page says this cell is still the text the assistant wrote; anything unclear is False."""
+        try:
+            answer = await self._call("ownership", {"cell_id": cell_id})
+        except WorkspaceError:
+            return False
+        return answer.get("assistant_unedited") is True

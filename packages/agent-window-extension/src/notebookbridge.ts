@@ -103,6 +103,8 @@ export class NotebookBridge {
           return { ok: true, result: await this._run(panel, request.args) };
         case 'edit':
           return { ok: true, result: await this._edit(panel, request.args) };
+        case 'ownership':
+          return { ok: true, result: this._ownership(panel, request.args) };
         default:
           throw new RequestError('Unknown request.');
       }
@@ -265,6 +267,7 @@ export class NotebookBridge {
     const cell = this._cells(panel)[index];
     cell.sharedModel.setSource(code);
     cell.sharedModel.setMetadata('sillytherin_agent', true);
+    this._remember(panel, cell.id, code);
     return this._execute(panel, index, args.rerun === true);
   }
 
@@ -285,9 +288,51 @@ export class NotebookBridge {
     if (cell.type !== 'code') {
       throw new RequestError('Notes do not run.');
     }
-    cell.sharedModel.setSource(String(args.source ?? ''));
+    const source = String(args.source ?? '');
+    cell.sharedModel.setSource(source);
+    this._remember(panel, cell.id, source);
     return this._execute(panel, index, args.rerun === true);
   }
 
+  /** Whether the cell is still the text the assistant last wrote in this page load. */
+  private _ownership(
+    panel: NotebookPanel,
+    args: Record<string, unknown>
+  ): { assistantUnedited: boolean } {
+    const model = panel.content.model;
+    const cellId = args.cell_id;
+    const cell =
+      model && typeof cellId === 'string'
+        ? this._cells(panel).find(c => c.id === cellId)
+        : undefined;
+    const written =
+      model && cell?.type === 'code'
+        ? this._written.get(model)?.get(cell.id)
+        : undefined;
+    return {
+      assistantUnedited:
+        written !== undefined && cell?.sharedModel.getSource() === written
+    };
+  }
+
+  /** Keep the text the assistant wrote, so a later edit by the user shows. */
+  private _remember(
+    panel: NotebookPanel,
+    cellId: string,
+    source: string
+  ): void {
+    const model = panel.content.model;
+    if (!model) {
+      return;
+    }
+    let cells = this._written.get(model);
+    if (!cells) {
+      cells = new Map();
+      this._written.set(model, cells);
+    }
+    cells.set(cellId, source);
+  }
+
   private _versions = new WeakMap<INotebookModel, number>();
+  private _written = new WeakMap<INotebookModel, Map<string, string>>();
 }

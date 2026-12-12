@@ -363,7 +363,7 @@ export class AgentWindow {
         'div',
         'jp-AgentWindow-empty-text',
         this._trans.__(
-          'I can read this notebook, add cells and run them. You approve every run.'
+          'I can read this notebook, add cells and run them. You approve anything that changes your files or data.'
         )
       )
     );

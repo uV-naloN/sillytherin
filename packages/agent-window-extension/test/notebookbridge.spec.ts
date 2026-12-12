@@ -24,7 +24,14 @@ function fakeCell(id: string) {
     executionCount: 1,
     out: [] as unknown[],
     outputs: { toJSON: () => cell.out },
-    sharedModel: { setSource: jest.fn(), setMetadata: jest.fn() }
+    source: '',
+    sharedModel: {
+      setSource: jest.fn((text: string) => {
+        cell.source = text;
+      }),
+      getSource: () => cell.source,
+      setMetadata: jest.fn()
+    }
   };
   return cell;
 }
@@ -101,13 +108,26 @@ function setup(
     hasCommand: () => registered,
     execute
   } as unknown as CommandRegistry;
+  const tracker = { currentWidget: panel };
   const bridge = new NotebookBridge(
-    { currentWidget: panel } as unknown as INotebookTracker,
+    tracker as unknown as INotebookTracker,
     commands
   );
+  /** The user types in a cell: the notebook changes. */
+  const typed = () => changed();
   const run = () =>
     bridge.handle({ op: 'run', args: { code: 'import x', ...request } });
-  return { bridge, run, execute, events };
+  return {
+    bridge,
+    run,
+    execute,
+    events,
+    cells,
+    commands,
+    tracker,
+    panel,
+    typed
+  };
 }
 
 describe('NotebookBridge', () => {
@@ -275,6 +295,156 @@ describe('NotebookBridge', () => {
       const answer = await run();
       expect(answer).toMatchObject({ ok: true, result: { status: 'error' } });
       expect(execute).not.toHaveBeenCalled();
+    });
+
+    const added = () => setup({ rerun: true, first: PRINTED });
+    const ownership = (bridge: NotebookBridge, cellId?: string) =>
+      bridge.handle({ op: 'ownership', args: { ['cell_id']: cellId } });
+    /** A correction of `cellId` against the notebook's current version. */
+    const correct = async (
+      bridge: NotebookBridge,
+      cellId: string,
+      source: string,
+      version?: unknown
+    ) => {
+      const read = await bridge.handle({ op: 'read', args: {} });
+      return bridge.handle({
+        op: 'edit',
+        args: {
+          ['cell_id']: cellId,
+          source,
+          version: version ?? read.result?.version,
+          rerun: true
+        }
+      });
+    };
+
+    it('should say that a cell the assistant added is its own', async () => {
+      const { bridge, run } = added();
+      await run();
+      expect(await ownership(bridge, 'c1')).toEqual({
+        ok: true,
+        result: { assistantUnedited: true }
+      });
+    });
+
+    it('should still own a cell after correcting it', async () => {
+      const { bridge, run } = added();
+      await run();
+      await correct(bridge, 'c1', 'y = 2');
+      expect(await ownership(bridge, 'c1')).toMatchObject({
+        result: { assistantUnedited: true }
+      });
+    });
+
+    it('should count a changed-back cell as unedited', async () => {
+      const { bridge, run, cells } = added();
+      await run();
+      cells[1].source = 'mine';
+      cells[1].source = 'import x';
+      expect(await ownership(bridge, 'c1')).toMatchObject({
+        result: { assistantUnedited: true }
+      });
+    });
+
+    it('should still correct a cell you wrote', async () => {
+      const { bridge, cells } = added();
+      const answer = await correct(bridge, 'c0', 'x = 1');
+      expect(answer.ok).toBe(true);
+      expect(cells[0].source).toBe('x = 1');
+      expect(NotebookActions.run).toHaveBeenCalled();
+    });
+
+    it('should still correct a cell you edited', async () => {
+      const { bridge, run, cells } = added();
+      await run();
+      cells[1].source = 'mine';
+      const answer = await correct(bridge, 'c1', 'y = 2');
+      expect(answer.ok).toBe(true);
+      expect(cells[1].source).toBe('y = 2');
+    });
+
+    it('should say that a cell you edited is not its own', async () => {
+      const { bridge, run, cells } = added();
+      await run();
+      cells[1].source = 'mine';
+      expect(await ownership(bridge, 'c1')).toMatchObject({
+        result: { assistantUnedited: false }
+      });
+    });
+
+    it('should say that a cell from an earlier session is not its own', async () => {
+      const { bridge, run, tracker, commands } = added();
+      await run();
+      const reloaded = new NotebookBridge(
+        tracker as unknown as INotebookTracker,
+        commands
+      );
+      expect(await ownership(reloaded, 'c1')).toMatchObject({
+        result: { assistantUnedited: false }
+      });
+      expect(await ownership(bridge, 'c1')).toMatchObject({
+        result: { assistantUnedited: true }
+      });
+    });
+
+    it('should say that a cell you wrote is not its own', async () => {
+      const { bridge } = added();
+      expect(await ownership(bridge, 'c0')).toMatchObject({
+        result: { assistantUnedited: false }
+      });
+    });
+
+    it('should say that an unknown cell is not its own', async () => {
+      const { bridge } = added();
+      for (const cellId of ['nope', undefined]) {
+        expect(await ownership(bridge, cellId)).toEqual({
+          ok: true,
+          result: { assistantUnedited: false }
+        });
+      }
+    });
+
+    it('should not own a cell of another notebook', async () => {
+      const { bridge, run, tracker, panel } = added();
+      await run();
+      const other = fakeCell('c1');
+      other.source = 'import x';
+      tracker.currentWidget = {
+        ...panel,
+        content: {
+          ...panel.content,
+          model: {
+            cells: [other],
+            contentChanged: { connect: () => undefined }
+          }
+        }
+      };
+      expect(await ownership(bridge, 'c1')).toMatchObject({
+        result: { assistantUnedited: false }
+      });
+    });
+
+    it('should say that a copy of an assistant cell is not its own', async () => {
+      const { bridge, run, cells } = added();
+      await run();
+      const copy = fakeCell('c2');
+      copy.source = 'import x';
+      cells.push(copy);
+      expect(await ownership(bridge, 'c2')).toMatchObject({
+        result: { assistantUnedited: false }
+      });
+    });
+
+    it('should still refuse a stale correction', async () => {
+      const { bridge, run, cells, typed } = added();
+      await run();
+      const read = await bridge.handle({ op: 'read', args: {} });
+      cells[1].source = 'mine';
+      typed();
+      const answer = await correct(bridge, 'c1', 'y = 2', read.result?.version);
+      expect(answer.ok).toBe(false);
+      expect(cells[1].source).toBe('mine');
     });
   });
 });
