@@ -5,6 +5,7 @@ These start real kernel containers; they skip when Docker or the image is missin
 import asyncio
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.request
@@ -21,6 +22,7 @@ from sillytherin_agent.features.notebook import repository as store
 from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.clients import kernels
 from sillytherin_agent.features.notebook.clients.docker_cli import run_docker
+from sillytherin_agent.features.notebook.clients.installs import refresh_code
 from sillytherin_agent.features.notebook.clients.kernel_container import (
     SCOPE_LABEL,
     ContainerMounts,
@@ -1096,25 +1098,6 @@ def test_pinned_packages_are_not_replaced_and_the_cell_limit_does_not_apply(
     run(go())
 
 
-def test_a_restarted_kernel_finds_the_package_again(root, network):
-    @kernel_test
-    async def go(reg, root, pid):
-        await exec_(reg, root, pid, "x = 1")
-        await exec_(reg, root, pid, "import tabulate")
-        assert (await reg.install_package(pid, "tabulate")).ok
-        installed = venv_files(root, pid)
-        await reg.restart(pid, files(root, pid))
-        lost = await exec_(reg, root, pid, "x")
-        assert lost.error_name == "NameError"
-        again = await exec_(reg, root, pid, "import tabulate")
-        assert again.missing_module == "tabulate"
-        assert (await reg.install_package(pid, "tabulate")).ok
-        assert venv_files(root, pid) == installed
-        assert (await exec_(reg, root, pid, "import tabulate")).status == "done"
-
-    go(root)
-
-
 def test_container_stays_locked_down(root, network):
     @kernel_test
     async def go(reg, root, pid):
@@ -1204,5 +1187,146 @@ def test_install_after_the_kernel_stopped_fails_cleanly(root):
         await reg.stop(pid)
         outcome = await reg.install_package(pid, "tabulate")
         assert outcome.reason is Reason.UNAVAILABLE
+
+    go(root)
+
+
+def done_ok(text=""):
+    return subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+
+
+def prepare(root, monkeypatch, replies, *, cfg="3.12.16", silent_ok=True):
+    """Run _prepare_packages with a scripted docker and a recorded silent request."""
+    from types import SimpleNamespace
+
+    from tests.features.notebook.test_installs import ScriptedDocker, write_cfg
+
+    docker = ScriptedDocker(*replies)
+    silent = []
+
+    async def record(kernel, code, timeout):
+        silent.append((code, timeout))
+        return silent_ok
+
+    monkeypatch.setattr(kernels, "docker", docker)
+    monkeypatch.setattr(kernels, "run_silent", record)
+    packages = root / "p" / "packages"
+    packages.mkdir(parents=True)
+    if cfg is not None:
+        write_cfg(packages, f"version = {cfg}\n")
+    kernel = SimpleNamespace(container="rc-kernel-x")
+    run(make_registry(root)._prepare_packages("p", kernel, packages))
+    return docker, silent
+
+
+# ---- Keeping a project's venv across starts · what a start does (scripted docker, stub kernel)
+# Baseline: a venv whose cfg matches the image's Python minor; ScriptedDocker answers that minor; run_silent recorded
+
+
+def test_a_current_venv_is_put_on_the_kernels_path(root, monkeypatch):
+    docker, silent = prepare(root, monkeypatch, [done_ok("3 12\n")])
+    assert silent == [(refresh_code(), kernels.REFRESH_TIMEOUT)]
+    assert all("rm" not in call for call in docker.calls)
+
+
+def test_a_stale_venv_is_removed_and_not_added(root, monkeypatch):
+    docker, silent = prepare(
+        root, monkeypatch, [done_ok("3 12\n"), done_ok()], cfg="3.11.9"
+    )
+    assert any("rm" in call for call in docker.calls)
+    assert silent == []
+
+
+def test_no_venv_does_nothing(root, monkeypatch):
+    docker, silent = prepare(root, monkeypatch, [], cfg=None)
+    assert docker.calls == [] and silent == []
+
+
+def test_a_silent_request_that_fails_does_not_stop_the_start(root, monkeypatch, caplog):
+    _, silent = prepare(root, monkeypatch, [done_ok("3 12\n")], silent_ok=False)
+    assert len(silent) == 1
+    assert "did not take the package path" in caplog.text
+
+
+def test_a_docker_error_does_not_stop_the_start(root, monkeypatch, caplog):
+    _, silent = prepare(root, monkeypatch, [OSError("gone")])
+    assert silent == []
+    assert "Could not check the packages" in caplog.text
+
+
+# ---- Keeping a project's venv across starts · real container (needs Docker, the image and the network)
+# Baseline: project P with a running kernel; import tabulate failed and install_package(pid, 'tabulate') was ok
+
+
+def test_a_new_app_run_imports_the_package_without_installing(root, network):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "import tabulate")
+        assert (await reg.install_package(pid, "tabulate")).ok
+        installed = venv_files(root, pid)
+        await reg.stop_all()
+        fresh = make_registry(root)
+
+        async def refuse(*args, **kwargs):
+            raise AssertionError("installed again")
+
+        fresh.install_package = refuse
+        try:
+            result = await exec_(fresh, root, pid, "import tabulate")
+            assert result.status == "done"
+            assert venv_files(root, pid) == installed
+        finally:
+            await fresh.stop_all()
+
+    go(root)
+
+
+def test_a_venv_of_another_minor_is_rebuilt(root, network):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "import tabulate")
+        assert (await reg.install_package(pid, "tabulate")).ok
+        cfg = packages_folder(root, pid) / "venv" / "pyvenv.cfg"
+        cfg.write_text(
+            re.sub(r"(?m)^version = .*$", "version = 3.11.9", cfg.read_text())
+        )
+        await reg.restart(pid, files(root, pid))
+        assert not (packages_folder(root, pid) / "venv").exists()
+        first = await exec_(reg, root, pid, "import tabulate")
+        assert first.missing_module == "tabulate"
+        assert (await reg.install_package(pid, "tabulate")).ok
+        assert (await exec_(reg, root, pid, "import tabulate")).status == "done"
+
+    go(root)
+
+
+def test_another_project_does_not_see_it(root, network):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "import tabulate")
+        assert (await reg.install_package(pid, "tabulate")).ok
+        installed = venv_files(root, pid)
+        other = project_service.create_project("Q", root).id
+        result = await exec_(reg, root, other, "import tabulate")
+        assert result.status == "error" and result.missing_module == "tabulate"
+        assert (await reg.install_package(other, "tabulate")).ok
+        assert venv_files(root, pid) == installed
+        assert packages_folder(root, pid) != packages_folder(root, other)
+
+    go(root)
+
+
+def test_a_start_with_an_unreadable_cfg_still_works(root, network):
+    @kernel_test
+    async def go(reg, root, pid):
+        await exec_(reg, root, pid, "import tabulate")
+        assert (await reg.install_package(pid, "tabulate")).ok
+        cfg = packages_folder(root, pid) / "venv" / "pyvenv.cfg"
+        await reg.stop(pid)
+        cfg.unlink()
+        cfg.mkdir()
+        await reg.start(pid, files(root, pid))
+        assert reg.status(pid) == "idle"
+        assert (await exec_(reg, root, pid, "1 + 1")).status == "done"
 
     go(root)
