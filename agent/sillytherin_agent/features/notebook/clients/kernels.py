@@ -2,7 +2,8 @@
 
 Container: rc-kernel-<project_id>, image from [notebook.docker], non-root,
 read-only root, no capabilities, only the project's files/ mounted at /work,
-no host environment variables, ports bound to 127.0.0.1. The app talks to it
+no host environment variables, ports bound to 127.0.0.1. The project's own
+packages/ folder is mounted at /packages and put on the kernel's path at start. The app talks to it
 with jupyter_client.AsyncKernelClient and a random signing key.
 
 Docker is called through `subprocess` in a thread, so it works with any
@@ -26,8 +27,11 @@ from sillytherin_agent.features.datasets.constants import VIEWS_DIR
 from sillytherin_agent.features.notebook.clients.docker_cli import docker, free_ports
 from sillytherin_agent.features.notebook.clients.installs import (
     INSTALL_TIMEOUT,
+    image_minor,
     install_distribution,
     refresh_code,
+    remove_stale_venv,
+    venv_minor,
 )
 from sillytherin_agent.features.notebook.clients.kernel_container import (
     CONN_DIR,
@@ -222,6 +226,31 @@ class KernelRegistry:
                 ErrorCode.KERNEL_DEAD, "The kernel didn't start in time."
             ) from e
         kernel.state = "idle"
+        await self._prepare_packages(project_id, kernel, packages_dir)
+
+    async def _prepare_packages(
+        self, project_id: str, kernel: Kernel, packages_dir: Path
+    ) -> None:
+        """Keep a project's installs usable after a start: stale venv out, current venv on the kernel's path. Never raises."""
+        if not (packages_dir / "venv").is_dir():
+            return
+        built = venv_minor(packages_dir)
+        image = await image_minor(kernel.container, run=docker)
+        if built is None or image is None:
+            log.warning(
+                "Could not check the packages of %s; left as they are", project_id
+            )
+            return
+        if built != image:
+            await remove_stale_venv(
+                kernel.container, packages_dir, image=image, run=docker
+            )
+        elif not await self._add_package_path(kernel):
+            log.warning("The kernel did not take the package path for %s", project_id)
+
+    async def _add_package_path(self, kernel: Kernel) -> bool:
+        """Send the silent request that puts the venv's site-packages on the kernel's path; True when it worked."""
+        return await run_silent(kernel, refresh_code(), REFRESH_TIMEOUT)
 
     async def _dataset_view_dir(self, project_id: str) -> Path:
         """The project's own dataset view, rebuilt now so a project made before views existed works as is.
@@ -302,7 +331,7 @@ class KernelRegistry:
         outcome = await install_distribution(
             kernel.container, distribution, run=docker, timeout=self.install_timeout
         )
-        if outcome.ok and not await run_silent(kernel, refresh_code(), REFRESH_TIMEOUT):
+        if outcome.ok and not await self._add_package_path(kernel):
             log.warning(
                 "The kernel did not take the new package path for %s", project_id
             )

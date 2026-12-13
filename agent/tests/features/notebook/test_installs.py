@@ -5,7 +5,11 @@ import subprocess
 
 import pytest
 
-from sillytherin_agent.features.notebook.clients.installs import install_distribution
+from sillytherin_agent.features.notebook.clients.installs import (
+    install_distribution,
+    remove_stale_venv,
+    venv_minor,
+)
 from sillytherin_agent.features.notebook.models import InstallOutcome, Reason
 
 
@@ -180,3 +184,103 @@ def test_no_index_or_trust_overrides():
     )
     for call in docker.calls:
         assert not any(item.startswith(forbidden) for item in call)
+
+
+def write_cfg(packages, text="home = /usr/local/bin\nversion = 3.12.16\n"):
+    cfg = packages / "venv" / "pyvenv.cfg"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(text, encoding="utf-8")
+
+
+def stale(packages, *replies):
+    docker = ScriptedDocker(*replies)
+    removed = asyncio.run(remove_stale_venv("rc-kernel-x", packages, run=docker))
+    return docker, removed
+
+
+# ---- Reading the venv's Python marker · unit
+# Baseline: packages/venv/pyvenv.cfg holds version = 3.12.16
+
+
+def test_minor_is_read_from_the_venv_cfg(tmp_path):
+    write_cfg(tmp_path)
+    assert venv_minor(tmp_path) == "3.12"
+
+
+def test_no_venv_gives_none(tmp_path):
+    assert venv_minor(tmp_path) is None
+
+
+def test_cfg_without_a_version_gives_none(tmp_path):
+    write_cfg(tmp_path, "home = /usr/local/bin\n")
+    assert venv_minor(tmp_path) is None
+
+
+@pytest.mark.parametrize("value", ["x", "3", "3.12; rm -rf /", ""])
+def test_odd_versions_give_none(tmp_path, value):
+    write_cfg(tmp_path, f"version = {value}\n")
+    assert venv_minor(tmp_path) is None
+
+
+# ---- Removing a stale venv · unit (scripted docker)
+# Baseline: cfg 3.12.16; ScriptedDocker answers the version call with '3 12'
+
+
+def test_same_minor_keeps_the_venv(tmp_path):
+    write_cfg(tmp_path)
+    docker, removed = stale(tmp_path, done(0, "3 12\n"))
+    assert removed is False
+    assert len(docker.calls) == 1 and "rm" not in docker.calls[0]
+
+
+def test_other_minor_removes_the_venv(tmp_path):
+    write_cfg(tmp_path)
+    docker, removed = stale(tmp_path, done(0, "3 13\n"), done())
+    assert removed is True
+    assert docker.calls[1] == (
+        "exec",
+        "--user",
+        "1000",
+        "rc-kernel-x",
+        "rm",
+        "-rf",
+        "/packages/venv",
+    )
+
+
+def test_every_call_is_an_argument_list_as_the_kernel_user(tmp_path):
+    write_cfg(tmp_path)
+    docker, _ = stale(tmp_path, done(0, "3 13\n"), done())
+    for call in docker.calls:
+        assert call[:4] == ("exec", "--user", "1000", "rc-kernel-x")
+        assert "sh" not in call and "bash" not in call
+
+
+def test_no_venv_makes_no_docker_call(tmp_path):
+    docker, removed = stale(tmp_path)
+    assert removed is False and docker.calls == []
+
+
+@pytest.mark.parametrize(
+    "reply", [OSError("gone"), subprocess.TimeoutExpired("docker", 15), done(1)]
+)
+def test_failed_version_check_keeps_the_venv(tmp_path, reply):
+    write_cfg(tmp_path)
+    docker, removed = stale(tmp_path, reply)
+    assert removed is False
+    assert all("rm" not in call for call in docker.calls)
+
+
+@pytest.mark.parametrize("output", ["", "hello", "3 12 5"])
+def test_odd_version_output_keeps_the_venv(tmp_path, output):
+    write_cfg(tmp_path)
+    docker, removed = stale(tmp_path, done(0, output))
+    assert removed is False
+    assert all("rm" not in call for call in docker.calls)
+
+
+def test_failed_removal_is_reported_not_raised(tmp_path, caplog):
+    write_cfg(tmp_path)
+    _, removed = stale(tmp_path, done(0, "3 13\n"), done(1, "Permission denied"))
+    assert removed is False
+    assert "Removing the stale venv failed" in caplog.text

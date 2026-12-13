@@ -1,8 +1,10 @@
 """Installing one package into a project's venv inside its running kernel container, with `docker exec`."""
 
 import logging
+import re
 import subprocess
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 from sillytherin_agent.features.notebook.clients.docker_cli import docker
 from sillytherin_agent.features.notebook.models import InstallOutcome, Reason
@@ -39,6 +41,15 @@ NETWORK_TEXTS = (
 
 
 GONE_TEXTS = ("No such container", "is not running")
+
+
+VERSION_LINE = re.compile(r"^version\s*=\s*(\d+)\.(\d+)(?:\.\S*)?\s*$", re.MULTILINE)
+
+
+MINOR_CODE = "import sys; print(sys.version_info.major, sys.version_info.minor)"
+
+
+MINOR_OUTPUT = re.compile(r"(\d+) (\d+)\s*\Z")
 
 
 Run = Callable[..., Awaitable[subprocess.CompletedProcess]]
@@ -135,3 +146,49 @@ async def install_distribution(
         return InstallOutcome(True, distribution)
     log.warning("Installing %s failed: %s", distribution, _text(done)[-2000:])
     return InstallOutcome(False, distribution, classify(done.returncode, _text(done)))
+
+
+def venv_minor(packages_dir: Path) -> str | None:
+    """The 'major.minor' the project's venv was built with, from its pyvenv.cfg; None when absent or unreadable."""
+    try:
+        text = (packages_dir / "venv" / "pyvenv.cfg").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    found = VERSION_LINE.search(text)
+    return f"{found[1]}.{found[2]}" if found else None
+
+
+async def image_minor(container: str, *, run: Run = docker) -> str | None:
+    """The Python 'major.minor' the container runs; None on any failure."""
+    try:
+        done = await run(*_exec(container, "python", "-c", MINOR_CODE), timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = MINOR_OUTPUT.match(done.stdout or "") if done.returncode == 0 else None
+    return f"{found[1]}.{found[2]}" if found else None
+
+
+async def remove_stale_venv(
+    container: str,
+    packages_dir: Path,
+    *,
+    image: str | None = None,
+    run: Run = docker,
+) -> bool:
+    """Remove the venv when its minor differs from the container's (`image`, asked when not given); True only when it was removed. Never raises."""
+    built = venv_minor(packages_dir)
+    if built is None:
+        return False
+    image = image or await image_minor(container, run=run)
+    if image is None or image == built:
+        return False
+    try:
+        done = await run(*_exec(container, "rm", "-rf", VENV_DIR), timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        log.warning("Removing the stale venv failed: the container did not answer")
+        return False
+    if done.returncode != 0:
+        log.warning("Removing the stale venv failed: %s", _text(done)[-2000:])
+        return False
+    log.info("Removed a venv built for Python %s (the image runs %s)", built, image)
+    return True
