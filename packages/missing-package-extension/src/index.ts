@@ -12,6 +12,7 @@ import type { MissingPackageInstaller } from './missingpackages';
 import {
   interruptedPanel,
   markInstallOnly,
+  runAllPanel,
   RunLog,
   startHandling,
   waitForInstall
@@ -104,6 +105,18 @@ const plugin: JupyterFrontEndPlugin<void> = {
         )
     });
     app.commands.commandExecuted.connect((_, command) => {
+      const runAllId = runAllPanel(command, tracker.currentWidget?.id ?? null);
+      const content = runAllId
+        ? tracker.find(panel => panel.id === runAllId)?.content
+        : undefined;
+      if (content) {
+        // Runs started until Run All stops at its first failure belong to it.
+        const close = runs.openBatch(
+          content,
+          content.widgets.filter(cell => cell.model.type === 'code')
+        );
+        void command.result.then(close, close);
+      }
       const panelId = interruptedPanel(
         command,
         tracker.currentWidget?.id ?? null

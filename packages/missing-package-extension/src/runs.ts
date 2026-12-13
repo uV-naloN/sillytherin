@@ -30,6 +30,8 @@ export interface IRun {
   origin: IRun | null;
   /** Install for this run, but do not repeat it. */
   installOnly?: boolean;
+  /** Model ids of the code cells in the Run All that this run belongs to, in notebook order. */
+  batch?: readonly string[];
 }
 
 /**
@@ -42,12 +44,41 @@ export class RunLog {
     const { id, sharedModel } = cell.model;
     const expected = this._cells(this._expected, notebook);
     const installOnly = this._cells(this._installOnly, notebook).delete(id);
-    this._cells(this._latest, notebook).set(id, {
+    const batch = this._batches.get(notebook);
+    const claimed = batch?.unclaimed.delete(id) ?? false;
+    const run: IRun = {
       source: sharedModel.getSource(),
       origin: expected.get(id) ?? null,
-      ...(installOnly && { installOnly })
-    });
+      ...(installOnly && { installOnly }),
+      ...(claimed && batch && { batch: batch.ids })
+    };
+    this._cells(this._latest, notebook).set(id, run);
+    if (this._recent.length === 0) {
+      queueMicrotask(() => (this._recent = []));
+    }
+    this._recent.push({ notebook, id, run });
     expected.delete(id);
+  }
+
+  /**
+   * Runs scheduled for `cells`, once each, carry their ids as `batch` until
+   * the result is called.
+   */
+  openBatch(notebook: Notebook, cells: readonly Cell[]): () => void {
+    const ids = cells.map(cell => cell.model.id);
+    const batch = { ids, unclaimed: new Set(ids) };
+    this._batches.set(notebook, batch);
+    // A command's own runs start before it is reported, in the same tick.
+    for (const { notebook: scheduled, id, run } of this._recent) {
+      if (scheduled === notebook && batch.unclaimed.delete(id)) {
+        run.batch = ids;
+      }
+    }
+    return () => {
+      if (this._batches.get(notebook) === batch) {
+        this._batches.delete(notebook);
+      }
+    };
   }
 
   /**
@@ -121,6 +152,11 @@ export class RunLog {
   private _expected = new WeakMap<Notebook, Map<string, IRun>>();
   private _verdicts = new WeakMap<Notebook, Map<string, Promise<Verdict>>>();
   private _installOnly = new WeakMap<Notebook, Map<string, true>>();
+  private _recent: { notebook: Notebook; id: string; run: IRun }[] = [];
+  private _batches = new WeakMap<
+    Notebook,
+    { ids: readonly string[]; unclaimed: Set<string> }
+  >();
 }
 
 /** Start handling a failed run and keep its verdict, in the same tick. */
@@ -168,6 +204,23 @@ export function markInstallOnly(
   if (notebook && typeof cellId === 'string' && typeof on === 'boolean') {
     runs.markInstallOnly(notebook, cellId, on);
   }
+}
+
+/**
+ * The notebook that a Run All command targets, or `null` for other commands.
+ */
+export function runAllPanel(
+  command: { id: string; args: Readonly<Record<string, unknown>> },
+  currentId: string | null
+): string | null {
+  if (
+    command.id !== 'notebook:run-all-cells' &&
+    command.id !== 'notebook:restart-run-all'
+  ) {
+    return null;
+  }
+  const named = command.args['widgetId'];
+  return typeof named === 'string' ? named : currentId;
 }
 
 /**
