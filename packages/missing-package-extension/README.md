@@ -6,6 +6,8 @@ Only the names in `RECOGNISED` (`src/packagenames.ts`) are installed. The check 
 
 After a successful install the cell runs again by itself. If that run fails on another recognised package, it is installed too, up to 3 reruns in total. Any other error, or a failed install, ends it.
 
+If the cell was part of Run All and a rerun succeeds, the cells after it that were in that Run All run next, in the notebook's current order. Only code cells below the repaired cell run, earlier cells do not run again, and a later cell that needs a package gets its own install and reruns. This applies to the Run All and Restart Kernel and Run All Cells commands; Stop, a restart, a failed install or a rerun that still fails ends it.
+
 The cell cannot be edited while this happens. Stop (interrupt) or restarting the kernel cancels the reruns and unlocks it.
 
 Another extension that ran a cell can wait for the outcome with the `missing-package:wait` command, given `widgetId` (the notebook panel) and `cellId`. It resolves `'gaveUp'` when the installer gave up on a missing package: the install failed, the kernel is not in a venv, or the reruns ran out. It resolves `'notRerun'` when a package was installed for a run that must not repeat, and `'none'` otherwise. It never starts an install.

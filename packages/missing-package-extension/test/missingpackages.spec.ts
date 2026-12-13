@@ -1290,3 +1290,398 @@ describe('MissingPackageInstaller', () => {
     });
   });
 });
+
+type BatchCell = ReturnType<typeof fakeCell>;
+
+function batchCell(id: string, source = `print('${id}')`, type = 'code') {
+  const cell = fakeCell(source);
+  cell.model.id = id;
+  cell.model.type = type;
+  return cell;
+}
+
+/** Cells `c1` to `c4`; `failing` ran `import seaborn` in a Run All of all four. */
+function runAllScenario(
+  options: {
+    outcomes?: (IRerunOutcome | (() => IRerunOutcome))[];
+    handler?: (code: string) => Reply | Promise<Reply>;
+    failing?: string;
+    inRunAll?: boolean;
+    afterContinue?: (cells: BatchCell[]) => void;
+  } = {}
+) {
+  const {
+    outcomes = [OK],
+    handler = standard(),
+    failing = 'c2',
+    inRunAll = true,
+    afterContinue
+  } = options;
+  const kernel = fakeKernel('python3', handler);
+  const widgets = ['c1', 'c2', 'c3', 'c4'].map(id =>
+    id === failing ? batchCell(id, 'import seaborn') : batchCell(id)
+  );
+  const failed = widgets.find(cell => cell.model.id === failing)!;
+  const content = {
+    viewOnly: false,
+    widgets,
+    model: { cells: { changed: new Signal<object, void>({}) } }
+  };
+  const notebook = content as unknown as Notebook;
+  const panel = {
+    id: 'panel-1',
+    isDisposed: false,
+    content,
+    title: { label: 'analysis.ipynb' },
+    sessionContext: {
+      session: { kernel } as unknown,
+      pendingInput: false,
+      isTerminating: false
+    }
+  };
+  const tracker = {
+    find: (fn: (widget: typeof panel) => boolean) => [panel].find(fn)
+  } as unknown as INotebookTracker;
+  const runs = new RunLog();
+  const reruns: BatchCell[] = [];
+  const continued: BatchCell[][] = [];
+  const later: Promise<unknown>[] = [];
+  const installer = new MissingPackageInstaller({
+    tracker,
+    trans: nullTranslator.load('jupyterlab'),
+    runs,
+    rerun: async (_, target) => {
+      runs.scheduled(notebook, target);
+      reruns.push(target as unknown as BatchCell);
+      const next = outcomes[reruns.length - 1] ?? OK;
+      return typeof next === 'function' ? next() : next;
+    },
+    continueRun: async (_, cells) => {
+      continued.push(cells as unknown as BatchCell[]);
+      afterContinue?.(cells as unknown as BatchCell[]);
+    }
+  });
+  const args = (cell: BatchCell, error: unknown) => ({
+    notebook,
+    cell: cell as unknown as Cell,
+    success: false,
+    error
+  });
+  /** Run All, then let `cell` fail with `error` and hand it to the installer. */
+  const fail = (cell: BatchCell, error: unknown = missing('seaborn')) => {
+    runs.scheduled(notebook, cell as unknown as Cell);
+    const finished = args(cell, error);
+    return installer.handle(finished, runs.forFailure(finished)?.run);
+  };
+  const start = () => {
+    if (inRunAll) {
+      runs.openBatch(notebook, widgets as unknown as Cell[]);
+      for (const cell of widgets) {
+        if (cell !== failed) {
+          runs.scheduled(notebook, cell as unknown as Cell);
+        }
+      }
+    }
+    return fail(failed);
+  };
+  return {
+    kernel,
+    widgets,
+    failed,
+    content,
+    panel,
+    runs,
+    notebook,
+    reruns,
+    continued,
+    later,
+    installer,
+    args,
+    fail,
+    start
+  };
+}
+
+/** Run All with the install held open, apply `change`, then let it finish. */
+async function changingWhileInstalling(
+  change: (s: ReturnType<typeof runAllScenario>) => void,
+  options: Parameters<typeof runAllScenario>[0] = {}
+) {
+  const { handler, finish } = heldInstall();
+  const s = runAllScenario({ ...options, handler });
+  const pending = s.start();
+  await installing(s.kernel);
+  change(s);
+  finish();
+  await pending;
+  return s;
+}
+
+const ids = (cells: BatchCell[]) => cells.map(cell => cell.model.id);
+
+describe('MissingPackageInstaller in a Run All', () => {
+  describe('#handle() when Run All is repaired', () => {
+    it('should run the cells after it, in order', async () => {
+      const s = runAllScenario();
+      await s.start();
+      expect(s.continued.map(ids)).toEqual([['c3', 'c4']]);
+      expect(s.reruns.map(cell => cell.model.id)).toEqual(['c2']);
+    });
+
+    it('should continue after the second rerun succeeds', async () => {
+      const s = runAllScenario({ outcomes: [failsOn('cv2'), OK] });
+      await s.start();
+      expect(installs(s.kernel)).toEqual(['seaborn', 'opencv-python']);
+      expect(s.continued.map(ids)).toEqual([['c3', 'c4']]);
+    });
+
+    it('should continue after the third rerun succeeds', async () => {
+      const s = runAllScenario({
+        outcomes: [failsOn('cv2'), failsOn('yaml'), OK]
+      });
+      await s.start();
+      expect(installs(s.kernel)).toHaveLength(3);
+      expect(s.continued.map(ids)).toEqual([['c3', 'c4']]);
+    });
+
+    it('should skip a markdown cell', async () => {
+      const s = runAllScenario();
+      s.widgets[2].model.type = 'markdown';
+      await s.start();
+      expect(s.continued.map(ids)).toEqual([['c4']]);
+    });
+
+    it('should give a later cell its own install and rerun', async () => {
+      const s = runAllScenario({
+        outcomes: [OK, OK],
+        afterContinue: cells => {
+          if (cells[0].model.id === 'c3') {
+            s.later.push(s.fail(cells[0], missing('cv2')));
+          }
+        }
+      });
+      await s.start();
+      await Promise.all(s.later);
+      expect(installs(s.kernel)).toEqual(['seaborn', 'opencv-python']);
+      expect(s.reruns.map(cell => cell.model.id)).toEqual(['c2', 'c3']);
+      expect(s.continued.map(ids)).toEqual([['c3', 'c4'], ['c4']]);
+    });
+
+    it('should tag the continued cells as a new list', async () => {
+      const s = runAllScenario({
+        afterContinue: cells =>
+          s.runs.scheduled(s.notebook, cells[0] as unknown as Cell)
+      });
+      await s.start();
+      const failure = s.args(s.widgets[2], missing('cv2'));
+      expect(s.runs.forFailure(failure)?.run?.batch).toEqual(['c3', 'c4']);
+    });
+
+    it('should not continue after the reruns are used up', async () => {
+      const s = runAllScenario({ outcomes: NEXT_MISSING });
+      await s.start();
+      expect(s.reruns).toHaveLength(3);
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue after a different error', async () => {
+      const s = runAllScenario({ outcomes: [failsWith('KeyError')] });
+      await s.start();
+      expect(s.reruns).toHaveLength(1);
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue after a failed install', async () => {
+      const s = runAllScenario({
+        handler: standard(installFailed('no network', 'details'))
+      });
+      await s.start();
+      expect(s.reruns).toEqual([]);
+      expect(s.continued).toEqual([]);
+      expect(toastTypes()).toContain('error');
+    });
+
+    it('should not continue for a run without a list', async () => {
+      const s = runAllScenario({ inRunAll: false });
+      await s.start();
+      expect(s.reruns).toHaveLength(1);
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue when the run is install-only', async () => {
+      const s = runAllScenario();
+      await s.installer.handle(s.args(s.failed, missing('seaborn')));
+      expect(s.reruns).toEqual([]);
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue when the cell did not run', async () => {
+      const s = runAllScenario({ outcomes: [() => null] });
+      await s.start();
+      expect(s.reruns).toHaveLength(1);
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not run an empty list', async () => {
+      const s = runAllScenario({ failing: 'c4' });
+      await s.start();
+      expect(s.reruns).toHaveLength(1);
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue for an unrelated error', async () => {
+      const s = runAllScenario();
+      s.runs.openBatch(s.notebook, s.widgets as unknown as Cell[]);
+      await s.fail(s.failed, { errorName: 'KeyError', errorValue: 'x' });
+      expect(s.kernel.requests).toEqual([]);
+      expect(s.reruns).toEqual([]);
+      expect(s.continued).toEqual([]);
+    });
+  });
+
+  describe('#handle() when cells change meanwhile', () => {
+    it('should skip a deleted cell', async () => {
+      const s = await changingWhileInstalling(({ widgets }) => {
+        widgets.splice(2, 1);
+      });
+      expect(s.continued.map(ids)).toEqual([['c4']]);
+    });
+
+    it('should not run a cell added meanwhile', async () => {
+      const s = await changingWhileInstalling(({ widgets }) => {
+        widgets.push(batchCell('c5'));
+      });
+      expect(s.continued.map(ids)).toEqual([['c3', 'c4']]);
+    });
+
+    it('should follow the order the notebook has now', async () => {
+      const s = await changingWhileInstalling(({ widgets }) => {
+        [widgets[2], widgets[3]] = [widgets[3], widgets[2]];
+      });
+      expect(s.continued.map(ids)).toEqual([['c4', 'c3']]);
+    });
+
+    it('should run a moved cell by its id', async () => {
+      const replaced = batchCell('c3');
+      const s = await changingWhileInstalling(({ widgets }) => {
+        widgets[2] = replaced;
+      });
+      expect(s.continued[0][0]).toBe(replaced);
+      expect(ids(s.continued[0])).toEqual(['c3', 'c4']);
+    });
+
+    it('should not run a cell moved above the failed one', async () => {
+      const s = await changingWhileInstalling(({ widgets }) => {
+        const [moved] = widgets.splice(3, 1);
+        widgets.splice(1, 0, moved);
+      });
+      expect(s.continued.map(ids)).toEqual([['c3']]);
+    });
+
+    it('should not run a cell that became Markdown', async () => {
+      const s = await changingWhileInstalling(({ widgets }) => {
+        widgets[2].model.type = 'markdown';
+      });
+      expect(s.continued.map(ids)).toEqual([['c4']]);
+    });
+
+    it('should not continue if the failed cell was deleted', async () => {
+      const s = await changingWhileInstalling(({ widgets }) => {
+        widgets.splice(1, 1);
+      });
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue if every later cell is gone', async () => {
+      const s = await changingWhileInstalling(({ widgets }) => {
+        widgets.splice(2, 2);
+      });
+      expect(s.continued).toEqual([]);
+    });
+  });
+
+  describe('#stop() while Run All is repaired', () => {
+    /** A rerun that changes the world, then succeeds. */
+    const during = (change: (s: ReturnType<typeof runAllScenario>) => void) => {
+      const s: ReturnType<typeof runAllScenario> = runAllScenario({
+        outcomes: [
+          () => {
+            change(s);
+            return OK;
+          }
+        ]
+      });
+      return s;
+    };
+
+    it('should ignore Stop in another notebook', async () => {
+      const s = runAllScenario();
+      const pending = s.start();
+      s.installer.stop('other');
+      await pending;
+      expect(s.continued).toHaveLength(1);
+    });
+
+    it('should not continue after Stop while installing', async () => {
+      const s = await changingWhileInstalling(({ installer, panel }) =>
+        installer.stop(panel.id)
+      );
+      expect(s.reruns).toEqual([]);
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue after Stop during the rerun', async () => {
+      const s = during(({ installer, panel }) => installer.stop(panel.id));
+      await s.start();
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue after a restart', async () => {
+      const s = during(({ kernel }) => kernel.statusChanged.emit('restarting'));
+      await s.start();
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue on another kernel', async () => {
+      const s = during(({ panel }) => {
+        panel.sessionContext.session = {
+          kernel: fakeKernel('python3', standard())
+        };
+      });
+      await s.start();
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue while input is pending', async () => {
+      const s = during(({ panel }) => {
+        panel.sessionContext.pendingInput = true;
+      });
+      await s.start();
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue in a closed notebook', async () => {
+      const s = during(({ panel }) => {
+        panel.isDisposed = true;
+      });
+      await s.start();
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue if the cell text changed', async () => {
+      const s = during(({ failed }) => {
+        failed.source = 'import seaborn as sns';
+      });
+      await s.start();
+      expect(s.continued).toEqual([]);
+    });
+
+    it('should not continue if the cell was run again', async () => {
+      const s = during(({ runs, notebook, failed }) =>
+        runs.scheduled(notebook, failed as unknown as Cell)
+      );
+      await s.start();
+      expect(s.continued).toEqual([]);
+    });
+  });
+});

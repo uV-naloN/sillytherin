@@ -9,7 +9,7 @@ import type { TranslationBundle } from '@jupyterlab/translation';
 import { Widget } from '@lumino/widgets';
 import { checkCode, installCode, parseCheck, parseInstall } from './kernelcode';
 import { type IRecognisedImport, recognisedImport } from './packagenames';
-import { MAX_RERUNS, rerunCell } from './rerun';
+import { continueRun, MAX_RERUNS, rerunCell } from './rerun';
 import type { IExecutedArgs, IRun, RunLog, Verdict } from './runs';
 
 /**
@@ -21,6 +21,8 @@ export interface IMissingPackageInstallerOptions {
   runs: RunLog;
   /** How a cell is run again; tests script the results. */
   rerun?: typeof rerunCell;
+  /** How the cells after a repaired one are run; tests script it. */
+  continueRun?: typeof continueRun;
 }
 
 /**
@@ -50,6 +52,7 @@ export class MissingPackageInstaller {
     this._trans = options.trans;
     this._runs = options.runs;
     this._rerun = options.rerun ?? rerunCell;
+    this._continueRun = options.continueRun ?? continueRun;
   }
 
   /**
@@ -147,7 +150,11 @@ export class MissingPackageInstaller {
         this._lock(chain, cell);
         const withdraw = this._runs.expect(panel.content, cell, origin);
         const outcome = await this._rerun(panel, cell).finally(withdraw);
-        if (!outcome || outcome.success) {
+        if (!outcome) {
+          return 'none';
+        }
+        if (outcome.success) {
+          this._continue(chain, kernel, origin);
           return 'none';
         }
         next = recognisedImport(outcome.error);
@@ -169,6 +176,42 @@ export class MissingPackageInstaller {
         this._unlock(chain);
       }
     }
+  }
+
+  /**
+   * After a successful rerun, run the cells of the same Run All that are still
+   * code cells below the repaired one.
+   */
+  private _continue(
+    chain: IChain,
+    kernel: Kernel.IKernelConnection,
+    origin: IRun
+  ): void {
+    const cells = this._target(chain, kernel)
+      ? this._remaining(chain, origin)
+      : [];
+    if (cells.length === 0) {
+      return;
+    }
+    const { panel } = chain;
+    // The continued cells are a Run All of their own, so a later failure continues from there.
+    const close = this._runs.openBatch(panel.content, cells);
+    void this._continueRun(panel, cells).finally(close);
+  }
+
+  /** The cells to run next: in the Run All, code, and below the repaired cell now. */
+  private _remaining(chain: IChain, origin: IRun): Cell[] {
+    const widgets = chain.panel.content.widgets;
+    const index = widgets.findIndex(widget => widget.model.id === chain.cellId);
+    if (index < 0 || !origin.batch) {
+      return [];
+    }
+    const ids = new Set(origin.batch);
+    return widgets
+      .slice(index + 1)
+      .filter(
+        widget => widget.model.type === 'code' && ids.has(widget.model.id)
+      );
   }
 
   /** The cell to run again, or `null` if it must not run. */
@@ -385,6 +428,7 @@ export class MissingPackageInstaller {
   private _trans: TranslationBundle;
   private _runs: RunLog;
   private _rerun: typeof rerunCell;
+  private _continueRun: typeof continueRun;
   private _busy = new Set<string>();
   private _chains = new Map<string, IChain>();
   /** Not-a-venv toast per `kernel.id:distribution`. */

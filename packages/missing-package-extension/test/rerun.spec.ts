@@ -4,7 +4,7 @@
 import type { Cell } from '@jupyterlab/cells';
 import { NotebookActions, type NotebookPanel } from '@jupyterlab/notebook';
 import type { Signal } from '@lumino/signaling';
-import { rerunCell } from '../src/rerun';
+import { continueRun, rerunCell } from '../src/rerun';
 
 jest.mock('@jupyterlab/notebook', () => {
   const { Signal } = jest.requireActual('@lumino/signaling');
@@ -83,5 +83,52 @@ describe('#rerunCell()', () => {
   it('should not reject', async () => {
     runCells.mockRejectedValue(new Error('boom'));
     await expect(rerunCell(panel, cell)).resolves.toBeNull();
+  });
+});
+
+describe('#continueRun()', () => {
+  const other = {} as Cell;
+
+  it('should run the cells with the session', async () => {
+    await continueRun(panel, [cell, other]);
+    expect(runCells).toHaveBeenCalledWith(
+      notebook,
+      [cell, other],
+      panel.sessionContext
+    );
+  });
+
+  it('should keep edit mode', async () => {
+    notebook.mode = 'edit';
+    runCells.mockImplementation(async () => {
+      notebook.mode = 'command';
+      return true;
+    });
+    await continueRun(panel, [cell]);
+    expect(notebook.mode).toBe('edit');
+  });
+
+  it('should resolve when the run ends', async () => {
+    let finish: (ok: boolean) => void = () => undefined;
+    runCells.mockReturnValue(
+      new Promise<boolean>(resolve => (finish = resolve))
+    );
+    let ended = false;
+    const done = continueRun(panel, [cell]).then(() => (ended = true));
+    await Promise.resolve();
+    expect(ended).toBe(false);
+    finish(true);
+    await done;
+    expect(ended).toBe(true);
+  });
+
+  it('should not reject', async () => {
+    runCells.mockRejectedValue(new Error('boom'));
+    await expect(continueRun(panel, [cell])).resolves.toBeUndefined();
+  });
+
+  it('should run nothing for no cells', async () => {
+    await continueRun(panel, []);
+    expect(runCells).not.toHaveBeenCalled();
   });
 });

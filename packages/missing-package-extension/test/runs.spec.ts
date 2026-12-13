@@ -6,6 +6,7 @@ import type { Notebook } from '@jupyterlab/notebook';
 import {
   interruptedPanel,
   markInstallOnly,
+  runAllPanel,
   RunLog,
   startHandling,
   type Verdict,
@@ -240,5 +241,126 @@ describe('#markInstallOnly()', () => {
       const { run } = marked(bad);
       expect(run()?.run).toBeDefined();
     }
+  });
+});
+
+/** Cells `c1` to `c4`, with a batch open for the first three. */
+function batchSetup() {
+  const runs = new RunLog();
+  const notebook = {} as Notebook;
+  const [c1, c2, c3, c4] = ['c1', 'c2', 'c3', 'c4'].map(
+    id =>
+      ({
+        model: { id, sharedModel: { getSource: () => `import ${id}` } }
+      }) as unknown as Cell
+  );
+  const close = runs.openBatch(notebook, [c1, c2, c3]);
+  /** Schedule `cell`, fail it, and read the batch of its run. */
+  const batchOf = (cell: Cell, target: Notebook = notebook) => {
+    runs.scheduled(target, cell);
+    return runs.forFailure({ notebook: target, cell, success: false })?.run
+      ?.batch;
+  };
+  return { runs, notebook, c1, c2, c3, c4, close, batchOf };
+}
+
+describe('RunLog batches', () => {
+  describe('#openBatch()', () => {
+    it('should give a run the ids of the list', () => {
+      const { c2, batchOf } = batchSetup();
+      expect(batchOf(c2)).toEqual(['c1', 'c2', 'c3']);
+    });
+
+    it('should give each cell of the list the same ids', () => {
+      const { c1, c3, batchOf } = batchSetup();
+      expect(batchOf(c1)).toEqual(['c1', 'c2', 'c3']);
+      expect(batchOf(c3)).toEqual(['c1', 'c2', 'c3']);
+    });
+
+    it('should start a new list for a continuation', () => {
+      const { runs, notebook, c3, c4, batchOf } = batchSetup();
+      runs.openBatch(notebook, [c3, c4]);
+      expect(batchOf(c3)).toEqual(['c3', 'c4']);
+    });
+
+    it('should not tag a run after the list is closed', () => {
+      const { c2, close, batchOf } = batchSetup();
+      close();
+      expect(batchOf(c2)).toBeUndefined();
+    });
+
+    it('should not tag a cell twice', () => {
+      const { c2, batchOf } = batchSetup();
+      batchOf(c2);
+      expect(batchOf(c2)).toBeUndefined();
+    });
+
+    it('should not tag a cell that is not in the list', () => {
+      const { c4, batchOf } = batchSetup();
+      expect(batchOf(c4)).toBeUndefined();
+    });
+
+    it('should not tag a run in another notebook', () => {
+      const { c2, batchOf } = batchSetup();
+      expect(batchOf(c2, {} as Notebook)).toBeUndefined();
+    });
+
+    it('should tag a run that started in the same tick as the command', () => {
+      const runs = new RunLog();
+      const notebook = {} as Notebook;
+      const cell = fakeCell() as unknown as Cell;
+      runs.scheduled(notebook, cell);
+      runs.openBatch(notebook, [cell]);
+      expect(
+        runs.forFailure({ notebook, cell, success: false })?.run?.batch
+      ).toEqual(['c1']);
+    });
+
+    it('should not tag a run from an earlier tick', async () => {
+      const runs = new RunLog();
+      const notebook = {} as Notebook;
+      const cell = fakeCell() as unknown as Cell;
+      runs.scheduled(notebook, cell);
+      await Promise.resolve();
+      runs.openBatch(notebook, [cell]);
+      expect(
+        runs.forFailure({ notebook, cell, success: false })?.run?.batch
+      ).toBeUndefined();
+    });
+
+    it('should not close a newer list', () => {
+      const { runs, notebook, c2, c3, close, batchOf } = batchSetup();
+      runs.openBatch(notebook, [c2, c3]);
+      close();
+      expect(batchOf(c2)).toEqual(['c2', 'c3']);
+    });
+  });
+});
+
+describe('#runAllPanel()', () => {
+  const command = (id: string, args = {}) => ({ id, args });
+
+  it('should return the notebook the command names', () => {
+    expect(
+      runAllPanel(command('notebook:run-all-cells', { widgetId: 'p1' }), 'p2')
+    ).toBe('p1');
+  });
+
+  it('should return the current notebook', () => {
+    expect(runAllPanel(command('notebook:run-all-cells'), 'p2')).toBe('p2');
+  });
+
+  it('should accept Restart and Run All', () => {
+    expect(
+      runAllPanel(command('notebook:restart-run-all', { widgetId: 'p1' }), 'p2')
+    ).toBe('p1');
+  });
+
+  it('should ignore other commands', () => {
+    expect(runAllPanel(command('notebook:run-all-above'), 'p2')).toBeNull();
+  });
+
+  it('should ignore Run Selected', () => {
+    expect(runAllPanel(command('notebook:run-cell'), 'p2')).toBeNull();
   });
 });
