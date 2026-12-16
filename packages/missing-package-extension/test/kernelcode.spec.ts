@@ -6,10 +6,15 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  addCode,
   checkCode,
   installCode,
+  listCode,
+  MAX_PACKAGES,
+  parseAdd,
   parseCheck,
-  parseInstall
+  parseInstall,
+  parseList
 } from '../src/kernelcode';
 
 jest.setTimeout(180000);
@@ -78,6 +83,11 @@ function fakeUv(): string {
   const log = path.join(scratch('uvlog'), 'argv.txt');
   const script = `#!/bin/sh
 echo "$@" > "${log}"
+if [ -n "$FAKE_UV_INSTALLS" ]; then
+  site=$("$4" -c 'import site; print(site.getsitepackages()[0])')
+  "$4" -m zipfile -e "$FAKE_UV_INSTALLS" "$site"
+  exit 0
+fi
 if [ -n "$FAKE_UV_OUTPUT" ]; then printf '%s' "$FAKE_UV_OUTPUT"; exit 1; fi
 exit 0
 `;
@@ -353,5 +363,516 @@ describe('#installCode()', () => {
     expect(parseInstall(out.stdout)?.ok).toBe(false);
     expect(out.stdout).not.toContain('fakeA');
     expect(out.stdout).not.toContain('fakeTail');
+  });
+});
+
+/** Write a fake `<name>-<version>.dist-info` with the given METADATA text. */
+function fakeDist(
+  dir: string,
+  name: string,
+  version: string,
+  metadata = `Metadata-Version: 2.1\nName: ${name}\nVersion: ${version}\n`
+): void {
+  const info = path.join(dir, `${name}-${version}.dist-info`);
+  fs.mkdirSync(info, { recursive: true });
+  fs.writeFileSync(path.join(info, 'METADATA'), metadata);
+}
+
+/** Run `listCode()` with `python`, finding distributions in `dists`. */
+function listPackages(python: string, ...dists: string[]) {
+  const out = runPython(python, listCode(), {
+    env: baseEnv({ PYTHONPATH: dists.join(path.delimiter) })
+  });
+  return { status: out.status, reply: parseList(out.stdout) };
+}
+
+describe('#listCode()', () => {
+  let dists: string;
+
+  beforeEach(() => {
+    dists = scratch('dists');
+    fakeDist(dists, 'dummy-pkg', '1.0');
+  });
+
+  it('should list a package with its version', () => {
+    const { reply } = listPackages(makeVenv(), dists);
+    expect(reply?.venv).toBe(true);
+    expect(reply?.packages).toContainEqual({
+      name: 'dummy-pkg',
+      version: '1.0'
+    });
+  });
+
+  it('should work in a venv without pip', () => {
+    const { reply } = listPackages(makeVenv(true), dists);
+    expect(reply?.venv).toBe(true);
+    expect(reply?.packages).toContainEqual({
+      name: 'dummy-pkg',
+      version: '1.0'
+    });
+  });
+
+  it('should include system packages that the venv can see', () => {
+    const dir = scratch('venv');
+    execFileSync(BASE, ['-m', 'venv', '--system-site-packages', dir], {
+      env: baseEnv()
+    });
+    const python = path.join(dir, 'bin', 'python');
+    const system = listPackages(BASE).reply?.packages ?? [];
+    const names = (listPackages(python).reply?.packages ?? []).map(
+      item => item.name
+    );
+    expect(system.length).toBeGreaterThan(0);
+    for (const item of system) {
+      expect(names).toContain(item.name);
+    }
+  });
+
+  it('should keep the first of two copies of one package', () => {
+    const later = scratch('later');
+    fakeDist(later, 'Dummy_Pkg', '2.0');
+    const { reply } = listPackages(makeVenv(), dists, later);
+    const copies = (reply?.packages ?? []).filter(
+      item => item.name.toLowerCase().replace(/[-_.]+/g, '-') === 'dummy-pkg'
+    );
+    expect(copies).toEqual([{ name: 'dummy-pkg', version: '1.0' }]);
+  });
+
+  it('should sort by name ignoring case', () => {
+    fakeDist(dists, 'Zed', '3');
+    fakeDist(dists, 'abc', '2');
+    const { reply } = listPackages(makeVenv(true), dists);
+    const names = (reply?.packages ?? []).map(item => item.name);
+    expect(names).toEqual(['abc', 'dummy-pkg', 'Zed']);
+  });
+
+  it('should report a Python outside a venv', () => {
+    expect(listPackages(BASE, dists).reply?.venv).toBe(false);
+  });
+
+  it('should skip a package without a name', () => {
+    fakeDist(dists, 'nameless', '1.0', 'Metadata-Version: 2.1\nVersion: 1.0\n');
+    const { reply } = listPackages(makeVenv(), dists);
+    expect(reply?.packages.map(item => item.name)).not.toContain('nameless');
+    expect(reply?.packages).toContainEqual({
+      name: 'dummy-pkg',
+      version: '1.0'
+    });
+  });
+
+  it('should skip a folder without metadata', () => {
+    fs.mkdirSync(path.join(dists, 'empty-1.0.dist-info'));
+    const { status, reply } = listPackages(makeVenv(), dists);
+    expect(status).toBe(0);
+    expect(reply?.packages.map(item => item.name)).not.toContain('empty');
+    expect(reply?.packages).toContainEqual({
+      name: 'dummy-pkg',
+      version: '1.0'
+    });
+  });
+
+  it("should not touch the user's names", () => {
+    const source = `import json
+ns = {"json": "S1", "sys": "S2", "re": "S3", "importlib": "S4", "metadata": "S5"}
+before = dict(ns)
+exec(${JSON.stringify(listCode())}, ns)
+ns.pop("__builtins__", None)
+print("SAME" if ns == before else "CHANGED " + json.dumps(sorted(ns)))
+`;
+    const out = runPython(makeVenv(true), source, {
+      env: baseEnv({ PYTHONPATH: dists })
+    });
+    expect(out.stdout.trim().split('\n').pop()).toBe('SAME');
+  });
+
+  it('should stop at the row limit', () => {
+    for (let i = 0; i <= MAX_PACKAGES; i++) {
+      fakeDist(dists, `bulk-${i}`, '1');
+    }
+    const { reply } = listPackages(makeVenv(true), dists);
+    expect(reply?.packages).toHaveLength(MAX_PACKAGES);
+  });
+});
+
+describe('#parseList()', () => {
+  const reply = {
+    venv: true,
+    packages: [{ name: 'a', version: '1' }]
+  };
+  const good = `${JSON.stringify(reply)}\n`;
+
+  it('should return the reply', () => {
+    expect(parseList(good)).toEqual(reply);
+  });
+
+  it('should read the last line', () => {
+    expect(parseList(`a warning\n${good}`)).toEqual(reply);
+  });
+
+  it('should reject empty output', () => {
+    expect(parseList('')).toBeNull();
+  });
+
+  it('should reject text that is not JSON', () => {
+    expect(parseList('oops')).toBeNull();
+  });
+
+  it('should reject a venv that is not a boolean', () => {
+    expect(parseList(JSON.stringify({ ...reply, venv: 'yes' }))).toBeNull();
+  });
+
+  it('should reject packages that are not a list', () => {
+    expect(parseList(JSON.stringify({ ...reply, packages: {} }))).toBeNull();
+  });
+
+  it('should reject an entry without a version', () => {
+    expect(
+      parseList(JSON.stringify({ ...reply, packages: [{ name: 'a' }] }))
+    ).toBeNull();
+  });
+});
+
+/** Build a tiny pure-Python wheel in `dir` and return its path. */
+function wheel(
+  dir: string,
+  name: string,
+  version: string,
+  requires?: string
+): string {
+  const module = name.replace(/-/g, '_');
+  const file = path.join(dir, `${module}-${version}-py3-none-any.whl`);
+  const info = `${module}-${version}.dist-info`;
+  const metadata = [
+    'Metadata-Version: 2.1',
+    `Name: ${name}`,
+    `Version: ${version}`,
+    ...(requires ? [`Requires-Dist: ${requires}`] : [])
+  ].join('\n');
+  const files = {
+    [`${module}/__init__.py`]: '',
+    [`${info}/METADATA`]: `${metadata}\n`,
+    [`${info}/WHEEL`]:
+      'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
+    [`${info}/RECORD`]: ''
+  };
+  runPython(
+    BASE,
+    `import zipfile
+with zipfile.ZipFile(${JSON.stringify(file)}, "w") as w:
+    for name, text in ${JSON.stringify(files)}.items():
+        w.writestr(name, text)
+`,
+    { env: process.env }
+  );
+  return file;
+}
+
+describe('#addCode()', () => {
+  let addWheels: string;
+
+  beforeAll(() => {
+    addWheels = scratch('add-wheels');
+    wheel(addWheels, DIST, '0.1.0');
+    wheel(addWheels, DIST, '0.2.0');
+    wheel(addWheels, 'dummy-app', '1.0', `${DIST}==0.2.0`);
+  });
+
+  /** An environment whose only index is the local wheels. */
+  function offline(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+    return baseEnv({ PIP_FIND_LINKS: addWheels, ...extra });
+  }
+
+  function add(
+    python: string,
+    name: string,
+    version = '',
+    env = offline(),
+    before = ''
+  ) {
+    const source = before + addCode({ name, version });
+    return parseAdd(runPython(python, source, { env }).stdout);
+  }
+
+  function installed(python: string) {
+    const out = runPython(python, listCode(), { env: offline() });
+    return parseList(out.stdout)?.packages ?? [];
+  }
+
+  /** A venv without pip, so that the fake uv is the installer. */
+  function uvVenv() {
+    const python = makeVenv(true);
+    const log = fakeUv();
+    const env = offline({ PATH: fakeUvPath() });
+    return { python, log, env };
+  }
+
+  /** A venv that holds dummy-pkg 0.1.0. */
+  function oldVenv(): string {
+    const python = makeVenv();
+    add(python, DIST, '0.1.0');
+    return python;
+  }
+
+  /** The reply to a spec, and whether the installer ran. */
+  function refusal(name: string, version = '') {
+    const { python, log, env } = uvVenv();
+    const reply = add(python, name, version, env);
+    return { reply, ran: fs.existsSync(log) };
+  }
+
+  const refused = (code: string) => ({
+    reply: { status: 'refused', code },
+    ran: false
+  });
+
+  it('should install the newest version', () => {
+    const python = makeVenv();
+    expect(add(python, DIST)).toEqual({
+      status: 'added',
+      version: '0.2.0',
+      restart: false,
+      changed: []
+    });
+    expect(installed(python)).toContainEqual({ name: DIST, version: '0.2.0' });
+  });
+
+  it('should install an exact version', () => {
+    expect(add(makeVenv(), DIST, '0.1.0')).toMatchObject({
+      status: 'added',
+      version: '0.1.0'
+    });
+  });
+
+  it('should accept an equal version written another way', () => {
+    expect(add(makeVenv(), DIST, '0.1')).toMatchObject({
+      status: 'added',
+      version: '0.1.0'
+    });
+  });
+
+  it('should install with uv when there is no pip', () => {
+    const { python, log, env } = uvVenv();
+    add(python, DIST, '', env);
+    expect(fs.readFileSync(log, 'utf8').trim()).toBe(
+      `pip install --python ${python} ${DIST}`
+    );
+  });
+
+  it('should refuse an option as a name', () => {
+    expect(refusal('--user')).toEqual(refused('name'));
+  });
+
+  it('should refuse an address as a name', () => {
+    expect(refusal('https://x/y.whl')).toEqual(refused('name'));
+  });
+
+  it('should refuse a name with a trailing newline', () => {
+    expect(refusal(`${DIST}\n`)).toEqual(refused('name'));
+  });
+
+  it('should refuse a version range', () => {
+    expect(refusal(DIST, '>=0')).toEqual(refused('version'));
+  });
+
+  it('should refuse an option in the version', () => {
+    expect(refusal(DIST, '1 --pre')).toEqual(refused('version'));
+  });
+
+  it('should refuse letters and digits that are not ASCII', () => {
+    expect(refusal('dummy-pk\u00e9')).toEqual(refused('name'));
+    expect(refusal(DIST, '\u0661.0')).toEqual(refused('version'));
+  });
+
+  it('should refuse outside a venv', () => {
+    const log = fakeUv();
+    fs.rmSync(log, { force: true });
+    const env = offline({ PATH: fakeUvPath() });
+    expect(add(BASE, DIST, '', env)).toEqual({
+      status: 'refused',
+      code: 'notVenv'
+    });
+    expect(fs.existsSync(log)).toBe(false);
+  });
+
+  it('should not change an installed package', () => {
+    const python = oldVenv();
+    expect(add(python, DIST, '0.2.0')).toEqual({
+      status: 'exists',
+      version: '0.1.0'
+    });
+    expect(installed(python)).toContainEqual({ name: DIST, version: '0.1.0' });
+  });
+
+  it('should not run code from the name', () => {
+    const work = scratch('inject');
+    const source = addCode({ name: '"); open("x","w"); ("', version: '' });
+    const out = runPython(makeVenv(true), source, { cwd: work });
+    expect(parseAdd(out.stdout)).toEqual({ status: 'refused', code: 'name' });
+    expect(fs.existsSync(path.join(work, 'x'))).toBe(false);
+  });
+
+  it("should not touch the user's names", () => {
+    const { python, env } = uvVenv();
+    const code = addCode({ name: DIST, version: '' });
+    const source = `import json
+ns = {"json": "S1", "sys": "S2", "re": "S3", "importlib": "S4", "metadata": "S5"}
+before = dict(ns)
+exec(${JSON.stringify(code)}, ns)
+ns.pop("__builtins__", None)
+print("SAME" if ns == before else "CHANGED " + json.dumps(sorted(ns)))
+`;
+    const out = runPython(python, source, { env });
+    expect(out.stdout.trim().split('\n').pop()).toBe('SAME');
+  });
+
+  it('should ask for a restart when a loaded package changes', () => {
+    const before = `import ${MODULE}\n`;
+    expect(add(oldVenv(), 'dummy-app', '', offline(), before)).toMatchObject({
+      status: 'added',
+      restart: true
+    });
+  });
+
+  it('should not ask when the changed package is not loaded', () => {
+    expect(add(oldVenv(), 'dummy-app')).toMatchObject({
+      status: 'added',
+      restart: false
+    });
+  });
+
+  it('should list other packages whose version changed', () => {
+    expect(add(oldVenv(), 'dummy-app')).toMatchObject({
+      changed: [{ name: DIST, from: '0.1.0', to: '0.2.0' }]
+    });
+  });
+
+  it('should report a name that does not exist', () => {
+    const python = makeVenv();
+    const before = installed(python);
+    const reply = add(python, 'no-such-pkg');
+    expect(reply?.status).toBe('failed');
+    expect(reply?.status === 'failed' ? reply.reason : '').not.toBe('');
+    expect(installed(python)).toEqual(before);
+  });
+
+  it('should report a version that does not exist', () => {
+    const python = makeVenv();
+    const before = installed(python);
+    expect(add(python, DIST, '9.9.9')?.status).toBe('failed');
+    expect(installed(python)).toEqual(before);
+  });
+
+  it('should report a missing installer', () => {
+    const python = makeVenv(true);
+    const env = offline({ PATH: path.dirname(python) });
+    expect(add(python, DIST, '', env)).toEqual({
+      status: 'failed',
+      reason: 'No pip or uv found in this environment',
+      details: ''
+    });
+  });
+
+  it('should hide passwords in the details', () => {
+    const { python } = uvVenv();
+    const env = offline({
+      PATH: fakeUvPath(),
+      FAKE_UV_OUTPUT: 'ERROR: could not fetch https://u:s3cret@host/simple'
+    });
+    const out = runPython(python, addCode({ name: DIST, version: '' }), {
+      env
+    });
+    expect(parseAdd(out.stdout)?.status).toBe('failed');
+    expect(out.stdout).not.toContain('s3cret');
+  });
+
+  it('should not list packages that were pulled in new', () => {
+    expect(add(makeVenv(), 'dummy-app')).toMatchObject({
+      status: 'added',
+      changed: []
+    });
+  });
+
+  it('should fail when another version than asked is installed', () => {
+    const { python } = uvVenv();
+    const env = offline({
+      PATH: fakeUvPath(),
+      FAKE_UV_INSTALLS: path.join(addWheels, 'dummy_pkg-0.1.0-py3-none-any.whl')
+    });
+    expect(add(python, DIST, '0.2.0', env)).toMatchObject({
+      status: 'failed',
+      reason: 'Asked for dummy-pkg 0.2.0, but 0.1.0 is installed'
+    });
+  });
+
+  it('should not install a file named like the package', () => {
+    const python = makeVenv();
+    const prefix = path.dirname(path.dirname(python));
+    fs.copyFileSync(
+      wheel(scratch('evil'), 'evil', '1.0'),
+      path.join(prefix, 'evil.zip')
+    );
+    const before = installed(python);
+    expect(add(python, 'evil.zip')?.status).toBe('failed');
+    expect(installed(python)).toEqual(before);
+  });
+
+  it('should give uv the normalised name', () => {
+    const { python, log, env } = uvVenv();
+    add(python, 'evil.zip', '', env);
+    expect(fs.readFileSync(log, 'utf8').trim().endsWith(' evil-zip')).toBe(
+      true
+    );
+  });
+
+  it('should not install a file named like the version', () => {
+    const { python, log, env } = uvVenv();
+    const prefix = path.dirname(path.dirname(python));
+    fs.copyFileSync(
+      wheel(scratch('evil'), DIST, '1.0'),
+      path.join(prefix, `${DIST}==1.0+a.zip`)
+    );
+    expect(add(python, DIST, '1.0+a.zip', env)).toEqual({
+      status: 'refused',
+      code: 'version'
+    });
+    expect(fs.existsSync(log)).toBe(false);
+    expect(installed(python).map(item => item.name)).not.toContain(DIST);
+  });
+});
+
+describe('#parseAdd()', () => {
+  const added = { status: 'added', version: '1', restart: false, changed: [] };
+  const parse = (value: unknown) => parseAdd(`${JSON.stringify(value)}\n`);
+
+  it('should return each kind of reply', () => {
+    const replies = [
+      { ...added, changed: [{ name: 'a', from: '1', to: '2' }] },
+      { status: 'exists', version: '1' },
+      { status: 'refused', code: 'notVenv' },
+      { status: 'failed', reason: 'why', details: '' }
+    ];
+    for (const reply of replies) {
+      expect(parse(reply)).toEqual(reply);
+    }
+  });
+
+  it('should reject empty output', () => {
+    expect(parseAdd('')).toBeNull();
+  });
+
+  it('should reject an unknown status', () => {
+    expect(parse({ ...added, status: 'x' })).toBeNull();
+  });
+
+  it('should reject a restart that is not a boolean', () => {
+    expect(parse({ ...added, restart: 'no' })).toBeNull();
+  });
+
+  it('should reject an unknown refusal code', () => {
+    expect(parse({ status: 'refused', code: 'x' })).toBeNull();
+  });
+
+  it('should reject a changed entry without a version', () => {
+    expect(parse({ ...added, changed: [{ name: 'a', from: '1' }] })).toBeNull();
   });
 });

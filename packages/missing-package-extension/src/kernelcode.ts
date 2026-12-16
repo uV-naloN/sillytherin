@@ -1,6 +1,15 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
+import type { IPackageSpec } from './packagespec';
+import {
+  ARCHIVE_SUFFIXES,
+  MAX_NAME,
+  MAX_VERSION,
+  NAME,
+  VERSION
+} from './packagespec';
+
 /**
  * What the kernel reports about its environment and one module.
  */
@@ -29,35 +38,38 @@ print(json.dumps({
 `;
 }
 
-/**
- * Python source that installs one table distribution into the kernel's venv,
- * then prints one JSON line with the result.
- *
- * The installer runs from `sys.prefix`, so a file named `pip.py` next to the
- * notebook is never imported, and it gets no redirect variables.
- */
-export function installCode(module: string, distribution: string): string {
-  return String.raw`import importlib, importlib.util, json, os, re, shutil, subprocess, sys
-
-MODULE = ${JSON.stringify(module)}
-DISTRIBUTION = ${JSON.stringify(distribution)}
-REDIRECTS = ("PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_PYTHON", "UV_TARGET", "UV_PREFIX")
-
-
-def clean(text):
+/** Python that hides sign-ins, queries and colour codes in installer output. */
+const PY_CLEAN = String.raw`def clean(text):
     text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
     # A password may itself hold "/" or "@", so hide up to the last "@".
     text = re.sub(r"://\S*@", "://***@", text)
     # pip quotes the start of such a password as an invalid port.
     text = re.sub(r"(cast to integer value as )'[^']*'", r"\1'***'", text)
     return re.sub(r"\?\S*", "?***", text)
+`;
+
+/** Python that prepares the installer's environment and runs it. */
+const PY_INSTALLER = String.raw`def installer_env():
+    env = {key: value for key, value in os.environ.items() if key not in REDIRECTS}
+    env["PIP_USER"] = "0"
+    return env
 
 
-def reply(ok, reason="", details=""):
-    if ok:
-        print(json.dumps({"ok": True}))
-    else:
-        print(json.dumps({"ok": False, "reason": reason[:120], "details": details[-4000:]}))
+def installer(env):
+    has_pip = subprocess.run(
+        [sys.executable, "-m", "pip", "--version"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=sys.prefix,
+        env=env,
+    ).returncode == 0
+    if has_pip:
+        return [sys.executable, "-m", "pip", "install", "--no-input"]
+    uv = shutil.which("uv", path=env.get("PATH"))
+    if uv:
+        return [uv, "pip", "install", "--python", sys.executable]
+    return None
 
 
 def run(argv, env):
@@ -74,26 +86,81 @@ def run(argv, env):
     return done.returncode, done.stdout
 
 
+def failure_reason(lines):
+    # "ERROR: Exception:" only announces a traceback, whose last line says why.
+    failed = [
+        line for line in lines
+        if ("ERROR:" in line or "error:" in line) and line.strip() != "ERROR: Exception:"
+    ]
+    reason = failed[-1] if failed else (lines[-1] if lines else "The installer failed")
+    return reason.strip()
+`;
+
+const PY_REDIRECTS =
+  'REDIRECTS = ("PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_PYTHON", "UV_TARGET", "UV_PREFIX")';
+
+/** Python that maps each normalised name to the copy that imports. */
+const PY_SCAN = String.raw`def installed():
+    found = {}
+    for dist in metadata.distributions():
+        try:
+            meta = dist.metadata
+            name = meta.get("Name") if meta else None
+            version = dist.version
+        except Exception:
+            continue
+        if not isinstance(name, str) or not isinstance(version, str):
+            continue
+        name, version = name.strip()[:200], version.strip()[:200]
+        if not name or not version:
+            continue
+        # The first copy on sys.path is the one that imports.
+        found.setdefault(normalise(name), (name, version))
+    return found
+
+
+def normalise(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+`;
+
+function indent(source: string): string {
+  return source.replace(/^(?=.)/gm, '    ');
+}
+
+/**
+ * Python source that installs one table distribution into the kernel's venv,
+ * then prints one JSON line with the result.
+ *
+ * The installer runs from `sys.prefix`, so a file named `pip.py` next to the
+ * notebook is never imported, and it gets no redirect variables.
+ */
+export function installCode(module: string, distribution: string): string {
+  return String.raw`import importlib, importlib.util, json, os, re, shutil, subprocess, sys
+
+MODULE = ${JSON.stringify(module)}
+DISTRIBUTION = ${JSON.stringify(distribution)}
+${PY_REDIRECTS}
+
+
+${PY_CLEAN}
+
+def reply(ok, reason="", details=""):
+    if ok:
+        print(json.dumps({"ok": True}))
+    else:
+        print(json.dumps({"ok": False, "reason": reason[:120], "details": details[-4000:]}))
+
+
+${PY_INSTALLER}
+
 def main():
     if sys.prefix == sys.base_prefix:
         return reply(False, "Not running in a virtual environment")
-    env = {key: value for key, value in os.environ.items() if key not in REDIRECTS}
-    env["PIP_USER"] = "0"
-    has_pip = subprocess.run(
-        [sys.executable, "-m", "pip", "--version"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd=sys.prefix,
-        env=env,
-    ).returncode == 0
-    uv = shutil.which("uv", path=env.get("PATH"))
-    if has_pip:
-        argv = [sys.executable, "-m", "pip", "install", "--no-input", DISTRIBUTION]
-    elif uv:
-        argv = [uv, "pip", "install", "--python", sys.executable, DISTRIBUTION]
-    else:
+    env = installer_env()
+    command = installer(env)
+    if command is None:
         return reply(False, "No pip or uv found in this environment")
+    argv = command + [DISTRIBUTION]
     code, output = run(argv, env)
     importlib.invalidate_caches()
     if code == 0 and importlib.util.find_spec(MODULE) is not None:
@@ -102,13 +169,7 @@ def main():
     lines = [line for line in text.splitlines() if line.strip()]
     if code == 0:
         return reply(False, "Installed, but the module still cannot be imported", text)
-    # "ERROR: Exception:" only announces a traceback, whose last line says why.
-    failed = [
-        line for line in lines
-        if ("ERROR:" in line or "error:" in line) and line.strip() != "ERROR: Exception:"
-    ]
-    reason = (failed[-1] if failed else (lines[-1] if lines else "The installer failed"))
-    return reply(False, reason.strip(), text)
+    return reply(False, failure_reason(lines), text)
 
 
 try:
@@ -116,6 +177,272 @@ try:
 except Exception as error:
     reply(False, clean(str(error)), clean(repr(error)))
 `;
+}
+
+/**
+ * The most packages that one list reply holds.
+ */
+export const MAX_PACKAGES = 5000;
+
+/**
+ * One installed distribution.
+ */
+export interface IPackage {
+  /** The distribution's metadata name. */
+  name: string;
+  /** The distribution's version. */
+  version: string;
+}
+
+/**
+ * What the kernel reports about its venv and installed packages.
+ */
+export interface IListReply {
+  /** Derived: `sys.prefix != sys.base_prefix`. */
+  venv: boolean;
+  packages: IPackage[];
+}
+
+/**
+ * Python source that prints one JSON line with the venv flag and the packages
+ * the kernel can import, one per name, sorted by name.
+ *
+ * It takes no input and leaves no names in the user's namespace.
+ */
+export function listCode(): string {
+  return String.raw`def _jupyterlab_list_packages():
+    import importlib.metadata as metadata
+    import json
+    import re
+    import sys
+
+${indent(PY_SCAN)}
+    rows = [
+        {"name": name, "version": version}
+        for _, (name, version) in sorted(installed().items())
+    ][:${MAX_PACKAGES}]
+    print(json.dumps({"venv": sys.prefix != sys.base_prefix, "packages": rows}))
+
+
+try:
+    _jupyterlab_list_packages()
+finally:
+    del _jupyterlab_list_packages
+`;
+}
+
+/**
+ * The most other packages whose version moved that one add reply lists.
+ */
+export const MAX_CHANGED = 50;
+
+/**
+ * A package that was installed before an add and has another version after it.
+ */
+export interface IChangedPackage {
+  /** The distribution's metadata name. */
+  name: string;
+  /** The version before the add. */
+  from: string;
+  /** The version after the add. */
+  to: string;
+}
+
+/**
+ * What the kernel reports after adding one package.
+ *
+ * `exists`: already installed, nothing changed. `refused`: the kernel's own
+ * check failed, nothing ran. `failed`: the installer failed, or another
+ * version than the one asked for is installed.
+ */
+export type IAddReply =
+  | {
+      status: 'added';
+      /** The installed metadata version. */
+      version: string;
+      /** A changed package is already imported in the kernel. */
+      restart: boolean;
+      changed: IChangedPackage[];
+    }
+  | { status: 'exists'; version: string }
+  | { status: 'refused'; code: 'name' | 'version' | 'notVenv' }
+  | { status: 'failed'; reason: string; details: string };
+
+/**
+ * Python source that checks `spec` again, installs it into the kernel's venv,
+ * then prints one JSON line with the result.
+ *
+ * The installer gets the normalised name, so a name never reads as a file,
+ * and it leaves no names in the user's namespace.
+ */
+export function addCode(spec: IPackageSpec): string {
+  return String.raw`def _jupyterlab_add_package():
+    import importlib, json, os, re, shutil, subprocess, sys
+    import importlib.metadata as metadata
+
+    NAME = ${JSON.stringify(spec.name)}
+    VERSION = ${JSON.stringify(spec.version)}
+    SUFFIXES = tuple(${JSON.stringify(ARCHIVE_SUFFIXES)})
+    ${PY_REDIRECTS}
+
+${indent(PY_CLEAN)}
+
+${indent(PY_INSTALLER)}
+
+${indent(PY_SCAN)}
+
+    def reply(status, **fields):
+        print(json.dumps({"status": status, **fields}))
+
+    def failed(reason, details=""):
+        reply("failed", reason=reason[:120], details=details[-4000:])
+
+    def release_key(version, with_local):
+        public, _, local = version.lower().partition("+")
+        match = re.fullmatch(r"v?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)(.*)", public)
+        if match is None:
+            return version
+        release = [int(part) for part in match.group(2).split(".")]
+        # 1.0 and 1.0.0 are one version.
+        while len(release) > 1 and release[-1] == 0:
+            release.pop()
+        epoch = int(match.group(1) or 0)
+        return (epoch, release, match.group(3), local if with_local else "")
+
+    def matches(asked, got):
+        # As pip does, a version asked without a local part accepts any.
+        with_local = "+" in asked
+        return release_key(asked, with_local) == release_key(got, with_local)
+
+    def loaded(names):
+        owners = getattr(metadata, "packages_distributions", None)
+        if owners is None:
+            return None
+        return {
+            normalise(dist)
+            for module, dists in owners().items()
+            if module in sys.modules
+            for dist in dists
+        } & names
+
+    def add():
+        if len(NAME) > ${MAX_NAME} or not re.fullmatch(r"${NAME.source}", NAME, re.ASCII | re.IGNORECASE):
+            return reply("refused", code="name")
+        if VERSION and (
+            len(VERSION) > ${MAX_VERSION}
+            or not re.fullmatch(r"${VERSION.source}", VERSION, re.ASCII)
+            or (NAME + "==" + VERSION).lower().endswith(SUFFIXES)
+        ):
+            return reply("refused", code="version")
+        if sys.prefix == sys.base_prefix:
+            return reply("refused", code="notVenv")
+        wanted = normalise(NAME)
+        before = installed()
+        if wanted in before:
+            return reply("exists", version=before[wanted][1])
+        env = installer_env()
+        command = installer(env)
+        if command is None:
+            return failed("No pip or uv found in this environment")
+        # Read before the install: an upgrade may drop a module that is loaded.
+        in_memory = loaded(set(before))
+        # A normalised name has no ".", so it never reads as a file.
+        argument = wanted + ("==" + VERSION if VERSION else "")
+        code, output = run(command + [argument], env)
+        importlib.invalidate_caches()
+        after = installed()
+        if code != 0 or wanted not in after:
+            text = clean(output).strip()
+            lines = [line for line in text.splitlines() if line.strip()]
+            if code == 0:
+                return failed("The installer ended, but the package is not installed", text)
+            return failed(failure_reason(lines), text)
+        version = after[wanted][1]
+        if VERSION and not matches(VERSION, version):
+            return failed(
+                "Asked for %s %s, but %s is installed" % (NAME, VERSION, version),
+                clean(output).strip(),
+            )
+        moved = sorted(
+            key for key in before
+            if key in after and before[key][1] != after[key][1]
+        )
+        restart = bool(moved) if in_memory is None else bool(in_memory & set(moved))
+        reply(
+            "added",
+            version=version,
+            restart=restart,
+            changed=[
+                {"name": after[key][0], "from": before[key][1], "to": after[key][1]}
+                for key in moved
+            ][:${MAX_CHANGED}],
+        )
+
+    try:
+        add()
+    except Exception as error:
+        failed(clean(str(error)), clean(repr(error)))
+
+
+try:
+    _jupyterlab_add_package()
+finally:
+    del _jupyterlab_add_package
+`;
+}
+
+/**
+ * Parse the output of `addCode`, or `null` if it is not a valid reply.
+ */
+export function parseAdd(stdout: string): IAddReply | null {
+  const value = lastJsonLine(stdout);
+  if (!isRecord(value)) {
+    return null;
+  }
+  switch (value.status) {
+    case 'added': {
+      const { version, restart, changed } = value;
+      if (
+        !isText(version) ||
+        typeof restart !== 'boolean' ||
+        !Array.isArray(changed) ||
+        changed.length > MAX_CHANGED
+      ) {
+        return null;
+      }
+      const moved: IChangedPackage[] = [];
+      for (const entry of changed) {
+        if (
+          !isRecord(entry) ||
+          !isText(entry.name) ||
+          !isText(entry.from) ||
+          !isText(entry.to)
+        ) {
+          return null;
+        }
+        moved.push({ name: entry.name, from: entry.from, to: entry.to });
+      }
+      return { status: 'added', version, restart, changed: moved };
+    }
+    case 'exists': {
+      const { version } = value;
+      return isText(version) ? { status: 'exists', version } : null;
+    }
+    case 'refused': {
+      const { code } = value;
+      return code === 'name' || code === 'version' || code === 'notVenv'
+        ? { status: 'refused', code }
+        : null;
+    }
+    case 'failed': {
+      const { reason, details } = value;
+      return typeof reason === 'string' && typeof details === 'string'
+        ? { status: 'failed', reason, details }
+        : null;
+    }
+    default:
+      return null;
+  }
 }
 
 /**
@@ -149,6 +476,34 @@ export function parseInstall(stdout: string): IInstallReply | null {
     : null;
 }
 
+/**
+ * Parse the output of `listCode`, or `null` if it is not a valid reply.
+ */
+export function parseList(stdout: string): IListReply | null {
+  const value = lastJsonLine(stdout);
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { venv, packages } = value;
+  if (typeof venv !== 'boolean' || !Array.isArray(packages)) {
+    return null;
+  }
+  const parsed: IPackage[] = [];
+  for (const entry of packages) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.name !== 'string' ||
+      entry.name === '' ||
+      typeof entry.version !== 'string' ||
+      entry.version === ''
+    ) {
+      return null;
+    }
+    parsed.push({ name: entry.name, version: entry.version });
+  }
+  return { venv, packages: parsed };
+}
+
 function lastJsonLine(stdout: string): unknown {
   const lines = stdout.split('\n').filter(line => line.trim() !== '');
   const last = lines[lines.length - 1];
@@ -160,6 +515,10 @@ function lastJsonLine(stdout: string): unknown {
   } catch {
     return null;
   }
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

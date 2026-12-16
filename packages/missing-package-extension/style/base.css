@@ -1,0 +1,82 @@
+/*
+ * Copyright (c) Jupyter Development Team.
+ * Distributed under the terms of the Modified BSD License.
+ */
+
+.jp-PackagesPanelHost {
+  display: flex;
+  flex-direction: column;
+}
+
+.jp-PackagesPanelHost > .jp-PackagesPanel {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.jp-PackagesPanel {
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  overflow: auto;
+}
+
+.jp-PackagesPanel-header {
+  padding: 8px 12px;
+  font-weight: 600;
+}
+
+.jp-PackagesPanel-notice {
+  padding: 4px 12px 8px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-PackagesPanel-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 12px;
+}
+
+.jp-PackagesPanel-version {
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-PackagesPanel-message {
+  padding: 8px 12px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-PackagesPanel-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jp-PackagesPanel-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-PackagesPanel-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 12px 8px;
+}
+
+.jp-PackagesPanel-addName {
+  flex: 2 1 120px;
+}
+
+.jp-PackagesPanel-addVersion {
+  flex: 1 1 80px;
+}
+
+.jp-PackagesPanel-invalid {
+  flex-basis: 100%;
+  color: var(--jp-error-color1);
+}
+
+.jp-PackagesPanel-refresh {
+  align-self: flex-start;
+  margin: 8px 12px;
+}

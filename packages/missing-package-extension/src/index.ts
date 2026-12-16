@@ -5,9 +5,18 @@
  * @packageDocumentation
  */
 
-import type { JupyterFrontEndPlugin } from '@jupyterlab/application';
+import type {
+  JupyterFrontEnd,
+  JupyterFrontEndPlugin
+} from '@jupyterlab/application';
+import { ILayoutRestorer } from '@jupyterlab/application';
+import { ICommandPalette } from '@jupyterlab/apputils';
 import { INotebookTracker, NotebookActions } from '@jupyterlab/notebook';
 import { ITranslator } from '@jupyterlab/translation';
+import { listIcon } from '@jupyterlab/ui-components';
+import type { Message } from '@lumino/messaging';
+import { Panel } from '@lumino/widgets';
+import { InstallEvents } from './events';
 import type { MissingPackageInstaller } from './missingpackages';
 import {
   interruptedPanel,
@@ -20,6 +29,10 @@ import {
 
 const WAIT_COMMAND = 'missing-package:wait';
 const INSTALL_ONLY_COMMAND = 'missing-package:install-only';
+const SHOW_PANEL_COMMAND = 'notebook-packages:show-panel';
+
+/** Shared by the installer and the packages panel. */
+const installEvents = new InstallEvents();
 
 /**
  * Installs a missing recognised package when a notebook cell imports it.
@@ -44,7 +57,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
       // Loaded on the first failed run, not at start-up.
       const loaded = (installer ??= import('./missingpackages').then(
         ({ MissingPackageInstaller }) =>
-          new MissingPackageInstaller({ tracker, trans, runs })
+          new MissingPackageInstaller({
+            tracker,
+            trans,
+            runs,
+            events: installEvents
+          })
       ));
       startHandling(runs, args, () =>
         loaded.then(handler => handler.handle(args, failure.run))
@@ -128,4 +146,94 @@ const plugin: JupyterFrontEndPlugin<void> = {
   }
 };
 
-export default plugin;
+/**
+ * A panel that loads its content the first time it is shown.
+ */
+class DeferredPanel extends Panel {
+  constructor(load: (host: Panel) => Promise<void>) {
+    super();
+    this._load = load;
+  }
+
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    // A panel that is attached while visible gets no `after-show`.
+    if (this.isVisible) {
+      this._fill();
+    }
+  }
+
+  protected onAfterShow(msg: Message): void {
+    super.onAfterShow(msg);
+    this._fill();
+  }
+
+  private _fill(): void {
+    this._filling ??= this._load(this).catch(reason => {
+      // Tried again the next time the panel is shown.
+      this._filling = null;
+      console.error(reason);
+    });
+  }
+
+  private _load: (host: Panel) => Promise<void>;
+  private _filling: Promise<void> | null = null;
+}
+
+/**
+ * Shows the packages of the current notebook in a left sidebar panel.
+ */
+const panelPlugin: JupyterFrontEndPlugin<void> = {
+  id: '@jupyterlab/missing-package-extension:panel',
+  description: "Shows the current notebook's installed packages in a sidebar.",
+  requires: [INotebookTracker, ITranslator],
+  optional: [ILayoutRestorer, ICommandPalette],
+  autoStart: true,
+  activate: (
+    app: JupyterFrontEnd,
+    tracker: INotebookTracker,
+    translator: ITranslator,
+    restorer: ILayoutRestorer | null,
+    palette: ICommandPalette | null
+  ) => {
+    const trans = translator.load('jupyterlab');
+    const panel = new DeferredPanel(async host => {
+      const [{ PackagesModel }, { PackagesPanel }] = await Promise.all([
+        import('./packagesmodel'),
+        import('./packagespanel')
+      ]);
+      const model = new PackagesModel({
+        tracker,
+        events: installEvents,
+        trans
+      });
+      host.addWidget(new PackagesPanel(model, translator));
+      // The content was added to a panel that may already be on screen.
+      model.setVisible(host.isVisible);
+    });
+    panel.addClass('jp-PackagesPanelHost');
+    panel.id = 'jp-notebook-packages';
+    panel.title.icon = listIcon;
+    panel.title.caption = trans.__('Packages');
+    panel.title.dataset = {
+      ...panel.title.dataset,
+      jpTabLabel: trans.__('Packages')
+    };
+    panel.node.setAttribute('role', 'region');
+    panel.node.setAttribute('aria-label', trans.__('Packages section'));
+    restorer?.add(panel, panel.id);
+    app.shell.add(panel, 'left', { rank: 1100, type: 'Packages' });
+
+    app.commands.addCommand(SHOW_PANEL_COMMAND, {
+      label: trans.__('Packages'),
+      execute: () => app.shell.activateById(panel.id),
+      describedBy: { args: { type: 'object', properties: {} } }
+    });
+    palette?.addItem({
+      command: SHOW_PANEL_COMMAND,
+      category: trans.__('Packages')
+    });
+  }
+};
+
+export default [plugin, panelPlugin];

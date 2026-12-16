@@ -1,16 +1,18 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { Dialog, Notification, showDialog } from '@jupyterlab/apputils';
+import { Notification } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
 import type { INotebookTracker, NotebookPanel } from '@jupyterlab/notebook';
-import { type Kernel, KernelMessage } from '@jupyterlab/services';
+import type { Kernel } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
-import { Widget } from '@lumino/widgets';
 import { checkCode, installCode, parseCheck, parseInstall } from './kernelcode';
+import { runSnippet } from './kernelrun';
+import type { InstallEvents } from './events';
 import { type IRecognisedImport, recognisedImport } from './packagenames';
 import { continueRun, MAX_RERUNS, rerunCell } from './rerun';
 import type { IExecutedArgs, IRun, RunLog, Verdict } from './runs';
+import { detailsAction, showToast } from './toasts';
 
 /**
  * What the installer needs from JupyterLab.
@@ -19,6 +21,8 @@ export interface IMissingPackageInstallerOptions {
   tracker: INotebookTracker;
   trans: TranslationBundle;
   runs: RunLog;
+  /** Told after every install request that ends. */
+  events?: InstallEvents;
   /** How a cell is run again; tests script the results. */
   rerun?: typeof rerunCell;
   /** How the cells after a repaired one are run; tests script it. */
@@ -51,6 +55,7 @@ export class MissingPackageInstaller {
     this._tracker = options.tracker;
     this._trans = options.trans;
     this._runs = options.runs;
+    this._events = options.events ?? null;
     this._rerun = options.rerun ?? rerunCell;
     this._continueRun = options.continueRun ?? continueRun;
   }
@@ -292,7 +297,7 @@ export class MissingPackageInstaller {
         return 'skipped';
       }
       if (!state.venv) {
-        const note = this._show(
+        const note = showToast(
           this._notes.get(key) ?? null,
           this._trans.__(
             'Nothing was installed for %1: this notebook is not using a venv. (%2)',
@@ -318,9 +323,10 @@ export class MissingPackageInstaller {
         kernel,
         installCode(found.module, found.distribution)
       );
+      this._events?.emit(kernel.id);
       const result = parseInstall(install.stdout);
       if (result?.ok === true) {
-        this._show(
+        showToast(
           progress,
           chain && this._target(chain, kernel)
             ? this._trans.__('Installed %1. (%2)', found.distribution, where)
@@ -337,7 +343,7 @@ export class MissingPackageInstaller {
         console.warn(
           `Could not install ${found.distribution}: ${result.reason}`
         );
-        this._show(
+        showToast(
           progress,
           this._trans.__(
             'Could not install %1 (%2): %3',
@@ -346,21 +352,7 @@ export class MissingPackageInstaller {
             result.reason
           ),
           'error',
-          [
-            {
-              label: this._trans.__('Details'),
-              callback: () => {
-                const node = document.createElement('pre');
-                node.textContent = details;
-                node.style.whiteSpace = 'pre-wrap';
-                void showDialog({
-                  title: this._trans.__('Installer details'),
-                  body: new Widget({ node }),
-                  buttons: [Dialog.okButton()]
-                });
-              }
-            }
-          ]
+          [detailsAction(details, this._trans)]
         );
         return 'gaveUp';
       } else if (progress !== null) {
@@ -377,56 +369,19 @@ export class MissingPackageInstaller {
     return 'skipped';
   }
 
-  /** Update the toast `id`, or emit a new one; returns the id now shown. */
-  private _show(
-    id: string | null,
-    message: string,
-    type: 'success' | 'error' | 'warning',
-    actions?: Notification.IAction[]
-  ): string {
-    if (
-      id !== null &&
-      Notification.update({
-        id,
-        message,
-        type,
-        autoClose: false,
-        actions
-      })
-    ) {
-      return id;
-    }
-    return Notification.emit(message, type, { autoClose: false, actions });
-  }
-
   /** Run one snippet in the kernel and return its stdout. */
   private async _run(
     kernel: Kernel.IKernelConnection,
     code: string
   ): Promise<{ stdout: string; interrupted: boolean }> {
-    let stdout = '';
-    const future = kernel.requestExecute({
-      code,
-      silent: false,
-      store_history: false,
-      stop_on_error: false,
-      allow_stdin: false
-    });
-    future.onIOPub = msg => {
-      if (KernelMessage.isStreamMsg(msg) && msg.content.name === 'stdout') {
-        stdout += msg.content.text;
-      }
-    };
-    const reply = await future.done;
-    const interrupted =
-      reply?.content.status === 'error' &&
-      reply.content.ename === 'KeyboardInterrupt';
-    return { stdout, interrupted };
+    const { stdout, status } = await runSnippet(kernel, code);
+    return { stdout, interrupted: status === 'interrupted' };
   }
 
   private _tracker: INotebookTracker;
   private _trans: TranslationBundle;
   private _runs: RunLog;
+  private _events: InstallEvents | null;
   private _rerun: typeof rerunCell;
   private _continueRun: typeof continueRun;
   private _busy = new Set<string>();
