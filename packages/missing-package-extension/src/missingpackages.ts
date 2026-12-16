@@ -1,18 +1,18 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { Dialog, Notification, showDialog } from '@jupyterlab/apputils';
+import { Notification } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
 import type { INotebookTracker, NotebookPanel } from '@jupyterlab/notebook';
 import type { Kernel } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
-import { Widget } from '@lumino/widgets';
 import { checkCode, installCode, parseCheck, parseInstall } from './kernelcode';
 import { runSnippet } from './kernelrun';
 import type { InstallEvents } from './events';
 import { type IRecognisedImport, recognisedImport } from './packagenames';
 import { continueRun, MAX_RERUNS, rerunCell } from './rerun';
 import type { IExecutedArgs, IRun, RunLog, Verdict } from './runs';
+import { detailsAction, showToast } from './toasts';
 
 /**
  * What the installer needs from JupyterLab.
@@ -297,7 +297,7 @@ export class MissingPackageInstaller {
         return 'skipped';
       }
       if (!state.venv) {
-        const note = this._show(
+        const note = showToast(
           this._notes.get(key) ?? null,
           this._trans.__(
             'Nothing was installed for %1: this notebook is not using a venv. (%2)',
@@ -326,7 +326,7 @@ export class MissingPackageInstaller {
       this._events?.emit(kernel.id);
       const result = parseInstall(install.stdout);
       if (result?.ok === true) {
-        this._show(
+        showToast(
           progress,
           chain && this._target(chain, kernel)
             ? this._trans.__('Installed %1. (%2)', found.distribution, where)
@@ -343,7 +343,7 @@ export class MissingPackageInstaller {
         console.warn(
           `Could not install ${found.distribution}: ${result.reason}`
         );
-        this._show(
+        showToast(
           progress,
           this._trans.__(
             'Could not install %1 (%2): %3',
@@ -352,21 +352,7 @@ export class MissingPackageInstaller {
             result.reason
           ),
           'error',
-          [
-            {
-              label: this._trans.__('Details'),
-              callback: () => {
-                const node = document.createElement('pre');
-                node.textContent = details;
-                node.style.whiteSpace = 'pre-wrap';
-                void showDialog({
-                  title: this._trans.__('Installer details'),
-                  body: new Widget({ node }),
-                  buttons: [Dialog.okButton()]
-                });
-              }
-            }
-          ]
+          [detailsAction(details, this._trans)]
         );
         return 'gaveUp';
       } else if (progress !== null) {
@@ -381,28 +367,6 @@ export class MissingPackageInstaller {
       this._busy.delete(key);
     }
     return 'skipped';
-  }
-
-  /** Update the toast `id`, or emit a new one; returns the id now shown. */
-  private _show(
-    id: string | null,
-    message: string,
-    type: 'success' | 'error' | 'warning',
-    actions?: Notification.IAction[]
-  ): string {
-    if (
-      id !== null &&
-      Notification.update({
-        id,
-        message,
-        type,
-        autoClose: false,
-        actions
-      })
-    ) {
-      return id;
-    }
-    return Notification.emit(message, type, { autoClose: false, actions });
   }
 
   /** Run one snippet in the kernel and return its stdout. */

@@ -1,11 +1,13 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
+import { Notification } from '@jupyterlab/apputils';
 import type { INotebookTracker, Notebook } from '@jupyterlab/notebook';
 import { NotebookActions } from '@jupyterlab/notebook';
+import { nullTranslator } from '@jupyterlab/translation';
 import { Signal } from '@lumino/signaling';
 import { InstallEvents } from '../src/events';
-import { listCode } from '../src/kernelcode';
+import { addCode, listCode } from '../src/kernelcode';
 import { PackagesModel } from '../src/packagesmodel';
 import type { Reply } from './fakekernel';
 import { fakeKernel } from './fakekernel';
@@ -63,7 +65,8 @@ function create(panel: FakePanel | null) {
   };
   const model = new PackagesModel({
     tracker: source as unknown as INotebookTracker,
-    events
+    events,
+    trans: nullTranslator.load('jupyterlab')
   });
   return {
     model,
@@ -377,6 +380,105 @@ describe('PackagesModel', () => {
       executed(panel.content);
       await settle();
       expect(kernel.requests).toHaveLength(1);
+    });
+  });
+
+  describe('#add()', () => {
+    const spec = { name: 'b', version: '' };
+    const added: Reply = {
+      status: 'ok',
+      stdout: `${JSON.stringify({
+        status: 'added',
+        version: '1',
+        restart: false,
+        changed: []
+      })}\n`
+    };
+
+    /** A kernel that answers the add with `reply`, and lists `b` afterwards. */
+    function adder(reply: Reply | Promise<Reply> = added, venv = true) {
+      let done = false;
+      return pythonKernel(async code => {
+        if (code === listCode()) {
+          return listReply(done ? ['a', 'b'] : ['a'], venv);
+        }
+        const result = await reply;
+        done = true;
+        return result;
+      });
+    }
+
+    function installs(kernel: FakeKernel): number {
+      return kernel.requests.filter(item => item.code === addCode(spec)).length;
+    }
+
+    afterEach(() => {
+      Notification.dismiss();
+    });
+
+    it('should read the list again after an add', async () => {
+      const kernel = adder();
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      await model.add(spec);
+      await settle();
+      expect(names(model)).toEqual(['a', 'b']);
+      expect(model.adding).toBe(false);
+    });
+
+    it('should announce the add even when it fails', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation();
+      const kernel = adder('restart');
+      const { model, events } = await opened(notebook('a.ipynb', kernel));
+      const ran: string[] = [];
+      events.installRan.connect((_, id) => {
+        ran.push(id);
+      });
+      await model.add(spec);
+      expect(ran).toEqual([kernel.id]);
+      warn.mockRestore();
+    });
+
+    it('should keep adding tied to its kernel', async () => {
+      const wait = held(added);
+      const a = notebook('a.ipynb', adder(wait.promise));
+      const b = notebook(
+        'b.ipynb',
+        pythonKernel(() => listReply(['c']))
+      );
+      const { model, show } = await opened(a);
+      const adding = model.add(spec);
+      expect(model.adding).toBe(true);
+      show(b);
+      expect(model.adding).toBe(false);
+      show(a);
+      expect(model.adding).toBe(true);
+      wait.release();
+      await adding;
+    });
+
+    it('should ignore a second add while one runs', async () => {
+      const wait = held(added);
+      const kernel = adder(wait.promise);
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      const first = model.add(spec);
+      await model.add(spec);
+      wait.release();
+      await first;
+      expect(installs(kernel)).toBe(1);
+    });
+
+    it('should not add without a venv', async () => {
+      const kernel = adder(added, false);
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      await model.add(spec);
+      expect(installs(kernel)).toBe(0);
+    });
+
+    it('should not add before the list is read', async () => {
+      const kernel = adder();
+      const { model } = create(notebook('a.ipynb', kernel));
+      await model.add(spec);
+      expect(installs(kernel)).toBe(0);
     });
   });
 });

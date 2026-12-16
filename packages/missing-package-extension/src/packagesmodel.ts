@@ -5,12 +5,15 @@ import type { ISessionContext } from '@jupyterlab/apputils';
 import type { INotebookTracker, NotebookPanel } from '@jupyterlab/notebook';
 import { NotebookActions } from '@jupyterlab/notebook';
 import type { Kernel } from '@jupyterlab/services';
+import type { TranslationBundle } from '@jupyterlab/translation';
 import { VDomModel } from '@jupyterlab/ui-components';
 import { Signal } from '@lumino/signaling';
+import { addPackage } from './addpackage';
 import type { InstallEvents } from './events';
 import type { IListReply, IPackage } from './kernelcode';
 import { listCode, parseList } from './kernelcode';
 import { runSnippet } from './kernelrun';
+import type { IPackageSpec } from './packagespec';
 
 /**
  * What the packages panel shows.
@@ -35,6 +38,8 @@ export type PackagesState =
 export interface IPackagesModelOptions {
   tracker: INotebookTracker;
   events: InstallEvents;
+  /** For the add messages. */
+  trans: TranslationBundle;
 }
 
 /** The reads of one notebook and kernel; a newer one replaces it. */
@@ -53,6 +58,8 @@ export class PackagesModel extends VDomModel {
   constructor(options: IPackagesModelOptions) {
     super();
     this._tracker = options.tracker;
+    this._events = options.events;
+    this._trans = options.trans;
     this._tracker.currentChanged.connect(this._onCurrentChanged, this);
     options.events.installRan.connect(this._onInstallRan, this);
     NotebookActions.executed.connect(this._onExecuted, this);
@@ -67,6 +74,41 @@ export class PackagesModel extends VDomModel {
   /** The current notebook's name, or `null` without one. */
   get title(): string | null {
     return this._panel?.title.label ?? null;
+  }
+
+  /** Whether an add runs for the current notebook's kernel. */
+  get adding(): boolean {
+    const kernel = this._kernel();
+    return kernel !== null && this._adding.has(kernel.id);
+  }
+
+  /**
+   * Add one package in the current notebook's venv; never rejects.
+   *
+   * Does nothing without a read venv list, or while an add runs for this kernel.
+   */
+  add(spec: IPackageSpec): Promise<void> {
+    const panel = this._panel;
+    const kernel = this._kernel();
+    const state = this._state;
+    if (
+      !panel ||
+      !kernel ||
+      state.kind !== 'ready' ||
+      !state.venv ||
+      this._adding.has(kernel.id)
+    ) {
+      return Promise.resolve();
+    }
+    this._adding.add(kernel.id);
+    this.stateChanged.emit();
+    return addPackage(kernel, spec, panel.title.label, this._trans).finally(
+      () => {
+        this._adding.delete(kernel.id);
+        this._events.emit(kernel.id);
+        this.stateChanged.emit();
+      }
+    );
   }
 
   /** Tell the model whether the panel is open; reads if it changed while hidden. */
@@ -241,6 +283,10 @@ export class PackagesModel extends VDomModel {
   }
 
   private _tracker: INotebookTracker;
+  private _events: InstallEvents;
+  private _trans: TranslationBundle;
+  /** Ids of the kernels that an add runs in. */
+  private _adding = new Set<string>();
   private _panel: NotebookPanel | null = null;
   private _state: PackagesState = { kind: 'noNotebook' };
   private _visible = false;

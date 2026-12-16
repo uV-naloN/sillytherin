@@ -14,10 +14,9 @@ import { ICommandPalette } from '@jupyterlab/apputils';
 import { INotebookTracker, NotebookActions } from '@jupyterlab/notebook';
 import { ITranslator } from '@jupyterlab/translation';
 import { listIcon } from '@jupyterlab/ui-components';
+import type { Message } from '@lumino/messaging';
+import { Panel } from '@lumino/widgets';
 import { InstallEvents } from './events';
-// eslint-disable-next-line jupyter/prefer-lazy-imports
-import { PackagesModel } from './packagesmodel';
-import { PackagesPanel } from './packagespanel';
 import type { MissingPackageInstaller } from './missingpackages';
 import {
   interruptedPanel,
@@ -148,6 +147,40 @@ const plugin: JupyterFrontEndPlugin<void> = {
 };
 
 /**
+ * A panel that loads its content the first time it is shown.
+ */
+class DeferredPanel extends Panel {
+  constructor(load: (host: Panel) => Promise<void>) {
+    super();
+    this._load = load;
+  }
+
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    // A panel that is attached while visible gets no `after-show`.
+    if (this.isVisible) {
+      this._fill();
+    }
+  }
+
+  protected onAfterShow(msg: Message): void {
+    super.onAfterShow(msg);
+    this._fill();
+  }
+
+  private _fill(): void {
+    this._filling ??= this._load(this).catch(reason => {
+      // Tried again the next time the panel is shown.
+      this._filling = null;
+      console.error(reason);
+    });
+  }
+
+  private _load: (host: Panel) => Promise<void>;
+  private _filling: Promise<void> | null = null;
+}
+
+/**
  * Shows the packages of the current notebook in a left sidebar panel.
  */
 const panelPlugin: JupyterFrontEndPlugin<void> = {
@@ -164,8 +197,21 @@ const panelPlugin: JupyterFrontEndPlugin<void> = {
     palette: ICommandPalette | null
   ) => {
     const trans = translator.load('jupyterlab');
-    const model = new PackagesModel({ tracker, events: installEvents });
-    const panel = new PackagesPanel(model, translator);
+    const panel = new DeferredPanel(async host => {
+      const [{ PackagesModel }, { PackagesPanel }] = await Promise.all([
+        import('./packagesmodel'),
+        import('./packagespanel')
+      ]);
+      const model = new PackagesModel({
+        tracker,
+        events: installEvents,
+        trans
+      });
+      host.addWidget(new PackagesPanel(model, translator));
+      // The content was added to a panel that may already be on screen.
+      model.setVisible(host.isVisible);
+    });
+    panel.addClass('jp-PackagesPanelHost');
     panel.id = 'jp-notebook-packages';
     panel.title.icon = listIcon;
     panel.title.caption = trans.__('Packages');

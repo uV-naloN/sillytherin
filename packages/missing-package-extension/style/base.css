@@ -3,6 +3,16 @@
  * Distributed under the terms of the Modified BSD License.
  */
 
+.jp-PackagesPanelHost {
+  display: flex;
+  flex-direction: column;
+}
+
+.jp-PackagesPanelHost > .jp-PackagesPanel {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
 .jp-PackagesPanel {
   display: flex;
   flex-direction: column;
@@ -44,6 +54,26 @@
 .jp-PackagesPanel-name {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.jp-PackagesPanel-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 12px 8px;
+}
+
+.jp-PackagesPanel-addName {
+  flex: 2 1 120px;
+}
+
+.jp-PackagesPanel-addVersion {
+  flex: 1 1 80px;
+}
+
+.jp-PackagesPanel-invalid {
+  flex-basis: 100%;
+  color: var(--jp-error-color1);
 }
 
 .jp-PackagesPanel-refresh {

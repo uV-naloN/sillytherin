@@ -7,6 +7,8 @@ import { VDomRenderer } from '@jupyterlab/ui-components';
 import type { Message } from '@lumino/messaging';
 import * as React from 'react';
 import type { PackagesModel } from './packagesmodel';
+import type { IPackageSpec } from './packagespec';
+import { parseSpec } from './packagespec';
 
 /**
  * The sidebar panel that lists the current notebook's packages.
@@ -86,6 +88,13 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
           </div>
         ) : null}
         {state.kind === 'ready' ? (
+          <AddForm
+            disabled={!state.venv || model.adding}
+            trans={trans}
+            onAdd={spec => void model.add(spec)}
+          />
+        ) : null}
+        {state.kind === 'ready' ? (
           <ul className="jp-PackagesPanel-list">
             {state.packages.map(item => (
               <li className="jp-PackagesPanel-row" key={item.name}>
@@ -101,4 +110,73 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
   }
 
   private _trans: TranslationBundle;
+}
+
+/**
+ * The name and version fields and the Add button.
+ */
+function AddForm(props: {
+  disabled: boolean;
+  trans: TranslationBundle;
+  onAdd: (spec: IPackageSpec) => void;
+}): JSX.Element {
+  const { disabled, trans } = props;
+  const [name, setName] = React.useState('');
+  const [version, setVersion] = React.useState('');
+  const [invalid, setInvalid] = React.useState<string | null>(null);
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const result = parseSpec(name, version);
+    if (!result.ok) {
+      setInvalid(
+        result.field === 'name'
+          ? trans.__('Enter a package name, such as pandas.')
+          : trans.__(
+              'Enter one exact version, such as 2.2.3, or leave it empty.'
+            )
+      );
+      return;
+    }
+    props.onAdd(result.spec);
+    setName('');
+    setVersion('');
+  };
+  return (
+    <form className="jp-PackagesPanel-add" onSubmit={submit}>
+      <input
+        className="jp-mod-styled jp-PackagesPanel-addName"
+        aria-label={trans.__('Package name')}
+        placeholder={trans.__('Package name')}
+        value={name}
+        disabled={disabled}
+        onChange={event => {
+          setName(event.target.value);
+          setInvalid(null);
+        }}
+      />
+      <input
+        className="jp-mod-styled jp-PackagesPanel-addVersion"
+        aria-label={trans.__('Version (optional)')}
+        placeholder={trans.__('Version (optional)')}
+        value={version}
+        disabled={disabled}
+        onChange={event => {
+          setVersion(event.target.value);
+          setInvalid(null);
+        }}
+      />
+      <button
+        type="submit"
+        className="jp-mod-styled jp-mod-accept jp-PackagesPanel-addButton"
+        disabled={disabled}
+      >
+        {trans.__('Add')}
+      </button>
+      {invalid !== null ? (
+        <div className="jp-PackagesPanel-invalid" role="alert">
+          {invalid}
+        </div>
+      ) : null}
+    </form>
+  );
 }

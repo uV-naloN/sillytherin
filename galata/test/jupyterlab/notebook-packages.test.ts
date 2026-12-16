@@ -19,6 +19,14 @@ test.describe('Packages panel', () => {
     ).toMatchSnapshot('notebook-packages-header.png');
   });
 
+  test('should offer to add a package', async ({ page }) => {
+    await page.sidebar.openTab('jp-notebook-packages');
+    const panel = page.locator(PANEL);
+    await expect(panel.getByLabel('Package name')).toBeVisible();
+    await expect(panel.getByLabel('Version (optional)')).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Add' })).toBeVisible();
+  });
+
   test('should say when no notebook is open', async ({ page }) => {
     await page.sidebar.openTab('jp-notebook-packages');
     await page.notebook.close(true);
