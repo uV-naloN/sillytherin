@@ -7,7 +7,10 @@ import type { INotebookTracker, Notebook } from '@jupyterlab/notebook';
 import { nullTranslator } from '@jupyterlab/translation';
 import { Signal } from '@lumino/signaling';
 import { Widget } from '@lumino/widgets';
+import { InstallEvents } from '../src/events';
 import { MissingPackageInstaller } from '../src/missingpackages';
+import { fakeKernel } from './fakekernel';
+import type { FakeKernel, Reply } from './fakekernel';
 import type { IRerunOutcome } from '../src/rerun';
 import { RunLog } from '../src/runs';
 
@@ -19,60 +22,6 @@ jest.mock('@jupyterlab/apputils', () => {
     showDialog: jest.fn()
   };
 });
-
-interface IRequest {
-  code: string;
-  options: Record<string, unknown>;
-}
-
-/** What the fake kernel answers: a status and its stdout, or a restart. */
-type Reply = { status: string; stdout: string; ename?: string } | 'restart';
-
-let kernelCount = 0;
-
-/** A kernel that answers each request with `handler`; records every request. */
-function fakeKernel(
-  name: string,
-  handler: (code: string) => Reply | Promise<Reply>,
-  language = 'python'
-) {
-  const requests: IRequest[] = [];
-  kernelCount += 1;
-  return {
-    id: `kernel-${kernelCount}`,
-    name,
-    info: Promise.resolve({ language_info: { name: language } }),
-    requests,
-    statusChanged: new Signal<object, string>({}),
-    requestExecute(content: { code: string } & Record<string, unknown>) {
-      const { code, ...options } = content;
-      requests.push({ code, options });
-      const outcome = handler(code);
-      const future: {
-        onIOPub?: (msg: unknown) => void;
-        done?: Promise<{ content: { status: string; ename?: string } }>;
-      } = {};
-      future.done = (async () => {
-        // The installer sets onIOPub after this call returns.
-        await new Promise(resolve => setTimeout(resolve, 0));
-        const reply = await outcome;
-        if (reply === 'restart') {
-          throw new Error('Kernel restarted');
-        }
-        if (reply.stdout) {
-          future.onIOPub?.({
-            header: { msg_type: 'stream' },
-            content: { name: 'stdout', text: reply.stdout }
-          });
-        }
-        return { content: { status: reply.status, ename: reply.ename } };
-      })();
-      return future;
-    }
-  };
-}
-
-type FakeKernel = ReturnType<typeof fakeKernel>;
 
 const INSTALL_MARK = 'def main';
 
@@ -109,7 +58,7 @@ function missing(module: string) {
   };
 }
 
-function setup(kernel: FakeKernel | null) {
+function setup(kernel: FakeKernel | null, events?: InstallEvents) {
   const notebook = {} as Notebook;
   const panel = {
     content: notebook,
@@ -122,7 +71,8 @@ function setup(kernel: FakeKernel | null) {
   const installer = new MissingPackageInstaller({
     tracker,
     trans: nullTranslator.load('jupyterlab'),
-    runs: new RunLog()
+    runs: new RunLog(),
+    events
   });
   return { notebook, installer };
 }
@@ -1165,6 +1115,41 @@ describe('MissingPackageInstaller', () => {
       });
       await expect(start()).resolves.toBe('none');
       expect(reruns).toHaveLength(0);
+    });
+
+    /** Run an install-only handle with `handler`; return the kernels announced. */
+    async function announced(handler: (code: string) => Reply) {
+      const events = new InstallEvents();
+      const ran: string[] = [];
+      events.installRan.connect((_, kernelId) => ran.push(kernelId));
+      const kernel = fakeKernel('python3', handler);
+      const { installer, notebook } = setup(kernel, events);
+      await run(installer, notebook, missing('seaborn'));
+      return { kernel, ran };
+    }
+
+    it('should announce a successful install', async () => {
+      const { kernel, ran } = await announced(standard());
+      expect(ran).toEqual([kernel.id]);
+    });
+
+    it('should announce a failed install', async () => {
+      const { kernel, ran } = await announced(
+        standard(installFailed('no network', 'details'))
+      );
+      expect(ran).toEqual([kernel.id]);
+    });
+
+    it('should not announce outside a venv', async () => {
+      const { kernel, ran } = await announced(() => checkReply(false, false));
+      expect(ran).toEqual([]);
+      expect(installs(kernel)).toEqual([]);
+    });
+
+    it('should not announce when the module is already there', async () => {
+      const { kernel, ran } = await announced(() => checkReply(true, true));
+      expect(ran).toEqual([]);
+      expect(installs(kernel)).toEqual([]);
     });
   });
 

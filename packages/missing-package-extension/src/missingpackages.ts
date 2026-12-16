@@ -4,10 +4,12 @@
 import { Dialog, Notification, showDialog } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
 import type { INotebookTracker, NotebookPanel } from '@jupyterlab/notebook';
-import { type Kernel, KernelMessage } from '@jupyterlab/services';
+import type { Kernel } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
 import { Widget } from '@lumino/widgets';
 import { checkCode, installCode, parseCheck, parseInstall } from './kernelcode';
+import { runSnippet } from './kernelrun';
+import type { InstallEvents } from './events';
 import { type IRecognisedImport, recognisedImport } from './packagenames';
 import { continueRun, MAX_RERUNS, rerunCell } from './rerun';
 import type { IExecutedArgs, IRun, RunLog, Verdict } from './runs';
@@ -19,6 +21,8 @@ export interface IMissingPackageInstallerOptions {
   tracker: INotebookTracker;
   trans: TranslationBundle;
   runs: RunLog;
+  /** Told after every install request that ends. */
+  events?: InstallEvents;
   /** How a cell is run again; tests script the results. */
   rerun?: typeof rerunCell;
   /** How the cells after a repaired one are run; tests script it. */
@@ -51,6 +55,7 @@ export class MissingPackageInstaller {
     this._tracker = options.tracker;
     this._trans = options.trans;
     this._runs = options.runs;
+    this._events = options.events ?? null;
     this._rerun = options.rerun ?? rerunCell;
     this._continueRun = options.continueRun ?? continueRun;
   }
@@ -318,6 +323,7 @@ export class MissingPackageInstaller {
         kernel,
         installCode(found.module, found.distribution)
       );
+      this._events?.emit(kernel.id);
       const result = parseInstall(install.stdout);
       if (result?.ok === true) {
         this._show(
@@ -404,29 +410,14 @@ export class MissingPackageInstaller {
     kernel: Kernel.IKernelConnection,
     code: string
   ): Promise<{ stdout: string; interrupted: boolean }> {
-    let stdout = '';
-    const future = kernel.requestExecute({
-      code,
-      silent: false,
-      store_history: false,
-      stop_on_error: false,
-      allow_stdin: false
-    });
-    future.onIOPub = msg => {
-      if (KernelMessage.isStreamMsg(msg) && msg.content.name === 'stdout') {
-        stdout += msg.content.text;
-      }
-    };
-    const reply = await future.done;
-    const interrupted =
-      reply?.content.status === 'error' &&
-      reply.content.ename === 'KeyboardInterrupt';
-    return { stdout, interrupted };
+    const { stdout, status } = await runSnippet(kernel, code);
+    return { stdout, interrupted: status === 'interrupted' };
   }
 
   private _tracker: INotebookTracker;
   private _trans: TranslationBundle;
   private _runs: RunLog;
+  private _events: InstallEvents | null;
   private _rerun: typeof rerunCell;
   private _continueRun: typeof continueRun;
   private _busy = new Set<string>();

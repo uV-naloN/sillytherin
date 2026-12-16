@@ -8,8 +8,11 @@ import * as path from 'path';
 import {
   checkCode,
   installCode,
+  listCode,
+  MAX_PACKAGES,
   parseCheck,
-  parseInstall
+  parseInstall,
+  parseList
 } from '../src/kernelcode';
 
 jest.setTimeout(180000);
@@ -353,5 +356,171 @@ describe('#installCode()', () => {
     expect(parseInstall(out.stdout)?.ok).toBe(false);
     expect(out.stdout).not.toContain('fakeA');
     expect(out.stdout).not.toContain('fakeTail');
+  });
+});
+
+/** Write a fake `<name>-<version>.dist-info` with the given METADATA text. */
+function fakeDist(
+  dir: string,
+  name: string,
+  version: string,
+  metadata = `Metadata-Version: 2.1\nName: ${name}\nVersion: ${version}\n`
+): void {
+  const info = path.join(dir, `${name}-${version}.dist-info`);
+  fs.mkdirSync(info, { recursive: true });
+  fs.writeFileSync(path.join(info, 'METADATA'), metadata);
+}
+
+/** Run `listCode()` with `python`, finding distributions in `dists`. */
+function listPackages(python: string, ...dists: string[]) {
+  const out = runPython(python, listCode(), {
+    env: baseEnv({ PYTHONPATH: dists.join(path.delimiter) })
+  });
+  return { status: out.status, reply: parseList(out.stdout) };
+}
+
+describe('#listCode()', () => {
+  let dists: string;
+
+  beforeEach(() => {
+    dists = scratch('dists');
+    fakeDist(dists, 'dummy-pkg', '1.0');
+  });
+
+  it('should list a package with its version', () => {
+    const { reply } = listPackages(makeVenv(), dists);
+    expect(reply?.venv).toBe(true);
+    expect(reply?.packages).toContainEqual({
+      name: 'dummy-pkg',
+      version: '1.0'
+    });
+  });
+
+  it('should work in a venv without pip', () => {
+    const { reply } = listPackages(makeVenv(true), dists);
+    expect(reply?.venv).toBe(true);
+    expect(reply?.packages).toContainEqual({
+      name: 'dummy-pkg',
+      version: '1.0'
+    });
+  });
+
+  it('should include system packages that the venv can see', () => {
+    const dir = scratch('venv');
+    execFileSync(BASE, ['-m', 'venv', '--system-site-packages', dir], {
+      env: baseEnv()
+    });
+    const python = path.join(dir, 'bin', 'python');
+    const system = listPackages(BASE).reply?.packages ?? [];
+    const names = (listPackages(python).reply?.packages ?? []).map(
+      item => item.name
+    );
+    expect(system.length).toBeGreaterThan(0);
+    for (const item of system) {
+      expect(names).toContain(item.name);
+    }
+  });
+
+  it('should keep the first of two copies of one package', () => {
+    const later = scratch('later');
+    fakeDist(later, 'Dummy_Pkg', '2.0');
+    const { reply } = listPackages(makeVenv(), dists, later);
+    const copies = (reply?.packages ?? []).filter(
+      item => item.name.toLowerCase().replace(/[-_.]+/g, '-') === 'dummy-pkg'
+    );
+    expect(copies).toEqual([{ name: 'dummy-pkg', version: '1.0' }]);
+  });
+
+  it('should sort by name ignoring case', () => {
+    fakeDist(dists, 'Zed', '3');
+    fakeDist(dists, 'abc', '2');
+    const { reply } = listPackages(makeVenv(true), dists);
+    const names = (reply?.packages ?? []).map(item => item.name);
+    expect(names).toEqual(['abc', 'dummy-pkg', 'Zed']);
+  });
+
+  it('should report a Python outside a venv', () => {
+    expect(listPackages(BASE, dists).reply?.venv).toBe(false);
+  });
+
+  it('should skip a package without a name', () => {
+    fakeDist(dists, 'nameless', '1.0', 'Metadata-Version: 2.1\nVersion: 1.0\n');
+    const { reply } = listPackages(makeVenv(), dists);
+    expect(reply?.packages.map(item => item.name)).not.toContain('nameless');
+    expect(reply?.packages).toContainEqual({
+      name: 'dummy-pkg',
+      version: '1.0'
+    });
+  });
+
+  it('should skip a folder without metadata', () => {
+    fs.mkdirSync(path.join(dists, 'empty-1.0.dist-info'));
+    const { status, reply } = listPackages(makeVenv(), dists);
+    expect(status).toBe(0);
+    expect(reply?.packages.map(item => item.name)).not.toContain('empty');
+    expect(reply?.packages).toContainEqual({
+      name: 'dummy-pkg',
+      version: '1.0'
+    });
+  });
+
+  it("should not touch the user's names", () => {
+    const source = `import json
+ns = {"json": "S1", "sys": "S2", "re": "S3", "importlib": "S4", "metadata": "S5"}
+before = dict(ns)
+exec(${JSON.stringify(listCode())}, ns)
+ns.pop("__builtins__", None)
+print("SAME" if ns == before else "CHANGED " + json.dumps(sorted(ns)))
+`;
+    const out = runPython(makeVenv(true), source, {
+      env: baseEnv({ PYTHONPATH: dists })
+    });
+    expect(out.stdout.trim().split('\n').pop()).toBe('SAME');
+  });
+
+  it('should stop at the row limit', () => {
+    for (let i = 0; i <= MAX_PACKAGES; i++) {
+      fakeDist(dists, `bulk-${i}`, '1');
+    }
+    const { reply } = listPackages(makeVenv(true), dists);
+    expect(reply?.packages).toHaveLength(MAX_PACKAGES);
+  });
+});
+
+describe('#parseList()', () => {
+  const reply = {
+    venv: true,
+    packages: [{ name: 'a', version: '1' }]
+  };
+  const good = `${JSON.stringify(reply)}\n`;
+
+  it('should return the reply', () => {
+    expect(parseList(good)).toEqual(reply);
+  });
+
+  it('should read the last line', () => {
+    expect(parseList(`a warning\n${good}`)).toEqual(reply);
+  });
+
+  it('should reject empty output', () => {
+    expect(parseList('')).toBeNull();
+  });
+
+  it('should reject text that is not JSON', () => {
+    expect(parseList('oops')).toBeNull();
+  });
+
+  it('should reject a venv that is not a boolean', () => {
+    expect(parseList(JSON.stringify({ ...reply, venv: 'yes' }))).toBeNull();
+  });
+
+  it('should reject packages that are not a list', () => {
+    expect(parseList(JSON.stringify({ ...reply, packages: {} }))).toBeNull();
+  });
+
+  it('should reject an entry without a version', () => {
+    expect(
+      parseList(JSON.stringify({ ...reply, packages: [{ name: 'a' }] }))
+    ).toBeNull();
   });
 });

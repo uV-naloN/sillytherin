@@ -119,6 +119,72 @@ except Exception as error:
 }
 
 /**
+ * The most packages that one list reply holds.
+ */
+export const MAX_PACKAGES = 5000;
+
+/**
+ * One installed distribution.
+ */
+export interface IPackage {
+  /** The distribution's metadata name. */
+  name: string;
+  /** The distribution's version. */
+  version: string;
+}
+
+/**
+ * What the kernel reports about its venv and installed packages.
+ */
+export interface IListReply {
+  /** Derived: `sys.prefix != sys.base_prefix`. */
+  venv: boolean;
+  packages: IPackage[];
+}
+
+/**
+ * Python source that prints one JSON line with the venv flag and the packages
+ * the kernel can import, one per name, sorted by name.
+ *
+ * It takes no input and leaves no names in the user's namespace.
+ */
+export function listCode(): string {
+  return String.raw`def _jupyterlab_list_packages():
+    import importlib.metadata as metadata
+    import json
+    import re
+    import sys
+
+    found = {}
+    for dist in metadata.distributions():
+        try:
+            meta = dist.metadata
+            name = meta.get("Name") if meta else None
+            version = dist.version
+        except Exception:
+            continue
+        if not isinstance(name, str) or not isinstance(version, str):
+            continue
+        name, version = name.strip()[:200], version.strip()[:200]
+        if not name or not version:
+            continue
+        # The first copy on sys.path is the one that imports.
+        found.setdefault(re.sub(r"[-_.]+", "-", name).lower(), (name, version))
+    rows = [
+        {"name": name, "version": version}
+        for _, (name, version) in sorted(found.items())
+    ][:${MAX_PACKAGES}]
+    print(json.dumps({"venv": sys.prefix != sys.base_prefix, "packages": rows}))
+
+
+try:
+    _jupyterlab_list_packages()
+finally:
+    del _jupyterlab_list_packages
+`;
+}
+
+/**
  * Parse the output of `checkCode`, or `null` if it is not a valid reply.
  */
 export function parseCheck(stdout: string): ICheckReply | null {
@@ -147,6 +213,34 @@ export function parseInstall(stdout: string): IInstallReply | null {
   return typeof reason === 'string' && typeof details === 'string'
     ? { ok: false, reason, details }
     : null;
+}
+
+/**
+ * Parse the output of `listCode`, or `null` if it is not a valid reply.
+ */
+export function parseList(stdout: string): IListReply | null {
+  const value = lastJsonLine(stdout);
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { venv, packages } = value;
+  if (typeof venv !== 'boolean' || !Array.isArray(packages)) {
+    return null;
+  }
+  const parsed: IPackage[] = [];
+  for (const entry of packages) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.name !== 'string' ||
+      entry.name === '' ||
+      typeof entry.version !== 'string' ||
+      entry.version === ''
+    ) {
+      return null;
+    }
+    parsed.push({ name: entry.name, version: entry.version });
+  }
+  return { venv, packages: parsed };
 }
 
 function lastJsonLine(stdout: string): unknown {

@@ -13,3 +13,7 @@ The cell cannot be edited while this happens. Stop (interrupt) or restarting the
 Another extension that ran a cell can wait for the outcome with the `missing-package:wait` command, given `widgetId` (the notebook panel) and `cellId`. It resolves `'gaveUp'` when the installer gave up on a missing package: the install failed, the kernel is not in a venv, or the reruns ran out. It resolves `'notRerun'` when a package was installed for a run that must not repeat, and `'none'` otherwise. It never starts an install.
 
 A cell whose run must not repeat is marked first with the `missing-package:install-only` command, given `widgetId`, `cellId` and `on: true`. The next run of that cell installs a missing package but does not run it again. Pass `on: false` after the run to remove a mark that no run took.
+
+## Packages panel
+
+A second plugin, `@jupyterlab/missing-package-extension:panel`, adds a **Packages** tab to the left sidebar. It lists the packages that the current notebook's kernel can import, and says when the notebook is not using a venv, so packages cannot be changed. The list is read through the notebook's own kernel while the panel is open, and again after a cell runs or a package is installed automatically.

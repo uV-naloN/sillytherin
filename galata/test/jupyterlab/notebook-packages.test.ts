@@ -1,0 +1,31 @@
+// Copyright (c) Jupyter Development Team.
+// Distributed under the terms of the Modified BSD License.
+
+import { expect, test } from '@jupyterlab/galata';
+
+const PANEL = '#jp-notebook-packages';
+
+test.describe('Packages panel', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.notebook.createNew();
+  });
+
+  test('should list the packages of the notebook', async ({ page }) => {
+    await page.sidebar.openTab('jp-notebook-packages');
+    const panel = page.locator(PANEL);
+    await expect(panel.getByText('ipykernel', { exact: true })).toBeVisible();
+    expect(
+      await panel.locator('.jp-PackagesPanel-header').screenshot()
+    ).toMatchSnapshot('notebook-packages-header.png');
+  });
+
+  test('should say when no notebook is open', async ({ page }) => {
+    await page.sidebar.openTab('jp-notebook-packages');
+    await page.notebook.close(true);
+    const panel = page.locator(PANEL);
+    await expect(
+      panel.getByText('Open a notebook to see its packages.')
+    ).toBeVisible();
+    await expect(panel.locator('li')).toHaveCount(0);
+  });
+});
