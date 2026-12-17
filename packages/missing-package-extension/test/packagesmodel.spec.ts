@@ -7,7 +7,7 @@ import { NotebookActions } from '@jupyterlab/notebook';
 import { nullTranslator } from '@jupyterlab/translation';
 import { Signal } from '@lumino/signaling';
 import { InstallEvents } from '../src/events';
-import { addCode, changeCode, listCode } from '../src/kernelcode';
+import { addCode, changeCode, listCode, removeCode } from '../src/kernelcode';
 import { PackagesModel } from '../src/packagesmodel';
 import type { Reply } from './fakekernel';
 import { fakeKernel } from './fakekernel';
@@ -564,6 +564,74 @@ describe('PackagesModel', () => {
       show(notebook('b.ipynb', b));
       await settle();
       await model.change(request, a.id);
+      expect(installs(a) + installs(b)).toBe(0);
+    });
+  });
+
+  describe('#remove()', () => {
+    const request = { name: 'b' };
+
+    /** A kernel that lists `a` and `b`, and only `a` after an install. */
+    function remover(venv = true, install?: Promise<Reply>) {
+      let done = false;
+      return pythonKernel(async code => {
+        if (code === listCode()) {
+          return listReply(done ? ['a'] : ['a', 'b'], venv);
+        }
+        const result = await (install ?? {
+          status: 'ok',
+          stdout: `${JSON.stringify({ status: 'removed', version: '1', restart: false })}\n`
+        });
+        done = true;
+        return result;
+      });
+    }
+
+    function installs(kernel: FakeKernel): number {
+      return kernel.requests.filter(item => item.code !== listCode()).length;
+    }
+
+    afterEach(() => {
+      Notification.dismiss();
+    });
+
+    it('should read the list again after a removal', async () => {
+      const kernel = remover();
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      await model.remove(request, kernel.id);
+      await settle();
+      expect(kernel.requests[1].code).toBe(removeCode(request));
+      expect(names(model)).toEqual(['a']);
+      expect(model.busy).toBe(false);
+    });
+
+    it('should not remove while an add runs', async () => {
+      const wait = held({ status: 'ok', stdout: 'x' });
+      const kernel = remover(true, wait.promise);
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      const warn = jest.spyOn(console, 'warn').mockImplementation();
+      const first = model.add({ name: 'c', version: '' });
+      await model.remove(request, kernel.id);
+      wait.release();
+      await first;
+      expect(installs(kernel)).toBe(1);
+      warn.mockRestore();
+    });
+
+    it('should not remove without a venv', async () => {
+      const kernel = remover(false);
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      await model.remove(request, kernel.id);
+      expect(installs(kernel)).toBe(0);
+    });
+
+    it('should not remove from another kernel', async () => {
+      const a = remover();
+      const b = remover();
+      const { model, show } = await opened(notebook('a.ipynb', a));
+      show(notebook('b.ipynb', b));
+      await settle();
+      await model.remove(request, a.id);
       expect(installs(a) + installs(b)).toBe(0);
     });
   });

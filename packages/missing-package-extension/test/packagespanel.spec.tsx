@@ -19,6 +19,7 @@ class FakeModel extends VDomModel {
   busy = false;
   add = jest.fn();
   change = jest.fn();
+  remove = jest.fn();
   kernelId = 'k';
   refresh = jest.fn();
   setVisible = jest.fn();
@@ -120,8 +121,10 @@ describe('PackagesPanel', () => {
         'Add',
         'Update',
         'Version…',
+        'Remove',
         'Update',
         'Version…',
+        'Remove',
         'Refresh'
       ]);
       expect(buttons[0].disabled).toBe(true);
@@ -301,6 +304,7 @@ describe('PackagesPanel', () => {
       const { node } = await draw(ready(false, MIXED));
       expect(rowButtons(node, 0).map(button => button.disabled)).toEqual([
         true,
+        true,
         true
       ]);
     });
@@ -314,8 +318,73 @@ describe('PackagesPanel', () => {
       }
       expect(rowButtons(node, 0).map(button => button.disabled)).toEqual([
         true,
+        true,
         true
       ]);
+    });
+
+    const KEPT = [...MIXED, { name: 'pip', version: '26' }];
+
+    function removeButton(node: HTMLElement, row: number) {
+      return rowButtons(node, row)[2];
+    }
+
+    it('should remove a package after confirming', async () => {
+      const { model, node } = await draw(ready(true, KEPT));
+      removeButton(node, 0).click();
+      await waitForDialog();
+      expect(model.remove).not.toHaveBeenCalled();
+      await acceptDialog();
+      await settle();
+      expect(model.remove).toHaveBeenCalledWith({ name: 'numpy' }, 'k');
+    });
+
+    it('should remove nothing when cancelled', async () => {
+      const { model, node } = await draw(ready(true, KEPT));
+      removeButton(node, 0).click();
+      await dismissDialog();
+      await settle();
+      expect(model.remove).not.toHaveBeenCalled();
+    });
+
+    it('should block an essential package and say why', async () => {
+      const { node } = await draw(ready(true, KEPT));
+      expect(removeButton(node, 1).disabled).toBe(true);
+      expect(rows(node)[1]).toContain('Needed by the notebook');
+      expect(removeButton(node, 0).disabled).toBe(false);
+    });
+
+    it('should block pip and say why', async () => {
+      const { node } = await draw(ready(true, KEPT));
+      expect(removeButton(node, 2).disabled).toBe(true);
+      expect(rows(node)[2]).toContain('Needed to install packages');
+    });
+
+    it('should disable Remove without a venv', async () => {
+      const { node } = await draw(ready(false, KEPT));
+      expect(removeButton(node, 0).disabled).toBe(true);
+      expect(rows(node)[1]).toContain('Needed by the notebook');
+      expect(rows(node)[2]).toContain('Needed to install packages');
+    });
+
+    it('should disable Remove while busy', async () => {
+      const { model, node } = await draw(ready(true, KEPT));
+      model.busy = true;
+      model.stateChanged.emit();
+      for (let i = 0; i < 10 && !removeButton(node, 0).disabled; i++) {
+        await framePromise();
+      }
+      expect(removeButton(node, 0).disabled).toBe(true);
+    });
+
+    it('should keep the kernel of the click', async () => {
+      const { model, node } = await draw(ready(true, KEPT));
+      removeButton(node, 0).click();
+      await waitForDialog();
+      model.kernelId = 'other';
+      await acceptDialog();
+      await settle();
+      expect(model.remove).toHaveBeenCalledWith({ name: 'numpy' }, 'k');
     });
   });
 });

@@ -7,7 +7,7 @@ import { nullTranslator } from '@jupyterlab/translation';
 import { VDomRenderer } from '@jupyterlab/ui-components';
 import type { Message } from '@lumino/messaging';
 import * as React from 'react';
-import { askVersion, confirmEssential } from './changedialogs';
+import { askVersion, confirmEssential, confirmRemove } from './changedialogs';
 import type { IPackage } from './kernelcode';
 import type { PackagesModel } from './packagesmodel';
 import type { IPackageSpec } from './packagespec';
@@ -107,6 +107,7 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
                 trans={trans}
                 onUpdate={() => void this._update(item)}
                 onVersion={() => void this._pickVersion(item)}
+                onRemove={() => void this._remove(item)}
               />
             ))}
           </ul>
@@ -157,6 +158,18 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
     );
   }
 
+  private async _remove(item: IPackage): Promise<void> {
+    const model = this.model;
+    const kernelId = model?.kernelId;
+    if (!model || !kernelId) {
+      return;
+    }
+    if (!(await confirmRemove(item, this._trans))) {
+      return;
+    }
+    await model.remove({ name: item.name }, kernelId);
+  }
+
   private _trans: TranslationBundle;
 }
 
@@ -169,8 +182,15 @@ function PackageRow(props: {
   trans: TranslationBundle;
   onUpdate: () => void;
   onVersion: () => void;
+  onRemove: () => void;
 }): JSX.Element {
   const { item, disabled, trans } = props;
+  let kept: string | null = null;
+  if (item.essential) {
+    kept = trans.__('Needed by the notebook');
+  } else if (item.name.toLowerCase() === 'pip') {
+    kept = trans.__('Needed to install packages');
+  }
   return (
     <li className="jp-PackagesPanel-row">
       <span className="jp-PackagesPanel-name">{item.name}</span>
@@ -191,6 +211,16 @@ function PackageRow(props: {
           >
             {trans.__('Version…')}
           </button>
+          <button
+            className="jp-mod-styled jp-PackagesPanel-remove"
+            disabled={disabled || kept !== null}
+            onClick={props.onRemove}
+          >
+            {trans.__('Remove')}
+          </button>
+          {kept !== null ? (
+            <span className="jp-PackagesPanel-kept">{kept}</span>
+          ) : null}
         </>
       ) : null}
     </li>

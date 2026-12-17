@@ -21,3 +21,5 @@ A second plugin, `@jupyterlab/missing-package-extension:panel`, adds a **Package
 In a venv notebook, a package can be added by name, with an optional exact version. The name and version are checked in the panel and again in the kernel; installer options, addresses and file paths are not accepted. A package that is already installed is not changed. The result says which other packages changed version, and whether the notebook must be restarted; it never restarts by itself.
 
 Each row of a venv notebook has **Update**, for the newest compatible version, and **Version…**, for one exact version. A package that the notebook needs in order to run is changed only after a warning is accepted. The result says which other packages moved, whether the notebook must be restarted, and whether another package's requirement is no longer met.
+
+**Remove** uninstalls a package after a confirmation that names the installed packages that need it. It is disabled for `pip` and for a package that the notebook needs in order to run, and the kernel refuses those too. Packages that only the removed one needed stay installed. `%pip uninstall` in a cell is not affected.
