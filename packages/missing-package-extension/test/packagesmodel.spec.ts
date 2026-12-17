@@ -7,7 +7,7 @@ import { NotebookActions } from '@jupyterlab/notebook';
 import { nullTranslator } from '@jupyterlab/translation';
 import { Signal } from '@lumino/signaling';
 import { InstallEvents } from '../src/events';
-import { addCode, listCode } from '../src/kernelcode';
+import { addCode, changeCode, listCode } from '../src/kernelcode';
 import { PackagesModel } from '../src/packagesmodel';
 import type { Reply } from './fakekernel';
 import { fakeKernel } from './fakekernel';
@@ -422,7 +422,7 @@ describe('PackagesModel', () => {
       await model.add(spec);
       await settle();
       expect(names(model)).toEqual(['a', 'b']);
-      expect(model.adding).toBe(false);
+      expect(model.busy).toBe(false);
     });
 
     it('should announce the add even when it fails', async () => {
@@ -447,11 +447,11 @@ describe('PackagesModel', () => {
       );
       const { model, show } = await opened(a);
       const adding = model.add(spec);
-      expect(model.adding).toBe(true);
+      expect(model.busy).toBe(true);
       show(b);
-      expect(model.adding).toBe(false);
+      expect(model.busy).toBe(false);
       show(a);
-      expect(model.adding).toBe(true);
+      expect(model.busy).toBe(true);
       wait.release();
       await adding;
     });
@@ -479,6 +479,92 @@ describe('PackagesModel', () => {
       const { model } = create(notebook('a.ipynb', kernel));
       await model.add(spec);
       expect(installs(kernel)).toBe(0);
+    });
+  });
+
+  describe('#change()', () => {
+    const request = { name: 'a', version: '', confirmed: false };
+    const changed: Reply = {
+      status: 'ok',
+      stdout: `${JSON.stringify({ status: 'same', version: '1' })}\n`
+    };
+
+    /** A kernel that answers an install with `reply`, then lists `b` too. */
+    function changer(reply: Reply | Promise<Reply> = changed, venv = true) {
+      let done = false;
+      return pythonKernel(async code => {
+        if (code === listCode()) {
+          return listReply(done ? ['a', 'b'] : ['a'], venv);
+        }
+        const result = await reply;
+        done = true;
+        return result;
+      });
+    }
+
+    function installs(kernel: FakeKernel): number {
+      return kernel.requests.filter(item => item.code !== listCode()).length;
+    }
+
+    afterEach(() => {
+      Notification.dismiss();
+    });
+
+    it('should read the list again after a change', async () => {
+      const kernel = changer();
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      await model.change(request, kernel.id);
+      await settle();
+      expect(kernel.requests[1].code).toBe(changeCode(request));
+      expect(names(model)).toEqual(['a', 'b']);
+      expect(model.busy).toBe(false);
+    });
+
+    it('should announce the change even when it fails', async () => {
+      const kernel = changer({
+        status: 'ok',
+        stdout: `${JSON.stringify({ status: 'failed', reason: 'r', details: '' })}\n`
+      });
+      const warn = jest.spyOn(console, 'warn').mockImplementation();
+      const { model, events } = await opened(notebook('a.ipynb', kernel));
+      const ran: string[] = [];
+      events.installRan.connect((_, id) => {
+        ran.push(id);
+      });
+      await model.change(request, kernel.id);
+      expect(ran).toEqual([kernel.id]);
+      warn.mockRestore();
+    });
+
+    it('should not add or change while one runs', async () => {
+      const wait = held(changed);
+      const kernel = changer(wait.promise);
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      const first = model.add({ name: 'b', version: '' });
+      await model.change(request, kernel.id);
+      wait.release();
+      const warn = jest.spyOn(console, 'warn').mockImplementation();
+      await first;
+      expect(installs(kernel)).toBe(1);
+      expect(kernel.requests[1].code).toBe(addCode({ name: 'b', version: '' }));
+      warn.mockRestore();
+    });
+
+    it('should not change without a venv', async () => {
+      const kernel = changer(changed, false);
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      await model.change(request, kernel.id);
+      expect(installs(kernel)).toBe(0);
+    });
+
+    it('should not change another kernel', async () => {
+      const a = changer();
+      const b = changer();
+      const { model, show } = await opened(notebook('a.ipynb', a));
+      show(notebook('b.ipynb', b));
+      await settle();
+      await model.change(request, a.id);
+      expect(installs(a) + installs(b)).toBe(0);
     });
   });
 });

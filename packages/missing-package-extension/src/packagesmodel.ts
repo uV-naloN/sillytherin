@@ -9,8 +9,9 @@ import type { TranslationBundle } from '@jupyterlab/translation';
 import { VDomModel } from '@jupyterlab/ui-components';
 import { Signal } from '@lumino/signaling';
 import { addPackage } from './addpackage';
+import { changePackage } from './changepackage';
 import type { InstallEvents } from './events';
-import type { IListReply, IPackage } from './kernelcode';
+import type { IChangeRequest, IListReply, IPackage } from './kernelcode';
 import { listCode, parseList } from './kernelcode';
 import { runSnippet } from './kernelrun';
 import type { IPackageSpec } from './packagespec';
@@ -76,38 +77,38 @@ export class PackagesModel extends VDomModel {
     return this._panel?.title.label ?? null;
   }
 
-  /** Whether an add runs for the current notebook's kernel. */
-  get adding(): boolean {
+  /** Whether an install runs for the current notebook's kernel. */
+  get busy(): boolean {
     const kernel = this._kernel();
-    return kernel !== null && this._adding.has(kernel.id);
+    return kernel !== null && this._busy.has(kernel.id);
+  }
+
+  /** The id of the current notebook's kernel, or `null` without one. */
+  get kernelId(): string | null {
+    return this._kernel()?.id ?? null;
   }
 
   /**
    * Add one package in the current notebook's venv; never rejects.
    *
-   * Does nothing without a read venv list, or while an add runs for this kernel.
+   * Does nothing without a read venv list, or while an install runs for this
+   * kernel.
    */
   add(spec: IPackageSpec): Promise<void> {
-    const panel = this._panel;
-    const kernel = this._kernel();
-    const state = this._state;
-    if (
-      !panel ||
-      !kernel ||
-      state.kind !== 'ready' ||
-      !state.venv ||
-      this._adding.has(kernel.id)
-    ) {
-      return Promise.resolve();
-    }
-    this._adding.add(kernel.id);
-    this.stateChanged.emit();
-    return addPackage(kernel, spec, panel.title.label, this._trans).finally(
-      () => {
-        this._adding.delete(kernel.id);
-        this._events.emit(kernel.id);
-        this.stateChanged.emit();
-      }
+    return this._install(this.kernelId, (kernel, where) =>
+      addPackage(kernel, spec, where, this._trans)
+    );
+  }
+
+  /**
+   * Change one package in the venv of the kernel `kernelId`; never rejects.
+   *
+   * Does nothing without a read venv list, while an install runs for this
+   * kernel, or when the notebook has another kernel now.
+   */
+  change(request: IChangeRequest, kernelId: string): Promise<void> {
+    return this._install(kernelId, (kernel, where) =>
+      changePackage(kernel, request, where, this._trans)
     );
   }
 
@@ -157,6 +158,33 @@ export class PackagesModel extends VDomModel {
     this._unfollow();
     Signal.clearData(this);
     super.dispose();
+  }
+
+  /** Run one install for `kernelId`, then have the list read again. */
+  private _install(
+    kernelId: string | null,
+    job: (kernel: Kernel.IKernelConnection, where: string) => Promise<void>
+  ): Promise<void> {
+    const panel = this._panel;
+    const kernel = this._kernel();
+    const state = this._state;
+    if (
+      !panel ||
+      !kernel ||
+      kernel.id !== kernelId ||
+      state.kind !== 'ready' ||
+      !state.venv ||
+      this._busy.has(kernel.id)
+    ) {
+      return Promise.resolve();
+    }
+    this._busy.add(kernel.id);
+    this.stateChanged.emit();
+    return job(kernel, panel.title.label).finally(() => {
+      this._busy.delete(kernel.id);
+      this._events.emit(kernel.id);
+      this.stateChanged.emit();
+    });
   }
 
   /** Read now if visible, else remember to read when shown. */
@@ -285,8 +313,8 @@ export class PackagesModel extends VDomModel {
   private _tracker: INotebookTracker;
   private _events: InstallEvents;
   private _trans: TranslationBundle;
-  /** Ids of the kernels that an add runs in. */
-  private _adding = new Set<string>();
+  /** Ids of the kernels that an install runs in. */
+  private _busy = new Set<string>();
   private _panel: NotebookPanel | null = null;
   private _state: PackagesState = { kind: 'noNotebook' };
   private _visible = false;

@@ -36,4 +36,13 @@ test.describe('Packages panel', () => {
     ).toBeVisible();
     await expect(panel.locator('li')).toHaveCount(0);
   });
+
+  test('should offer to change a package', async ({ page }) => {
+    await page.sidebar.openTab('jp-notebook-packages');
+    const row = page.locator(`${PANEL} li`).filter({
+      has: page.getByText('ipykernel', { exact: true })
+    });
+    await expect(row.getByRole('button', { name: 'Update' })).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Version…' })).toBeVisible();
+  });
 });

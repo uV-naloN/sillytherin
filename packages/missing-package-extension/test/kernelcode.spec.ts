@@ -7,11 +7,13 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   addCode,
+  changeCode,
   checkCode,
   installCode,
   listCode,
   MAX_PACKAGES,
   parseAdd,
+  parseChange,
   parseCheck,
   parseInstall,
   parseList
@@ -34,6 +36,7 @@ const MODULE = 'dummy_pkg';
 
 let root: string;
 let wheelDir: string;
+let index: string;
 let fakeBin: string;
 let dirs: string[] = [];
 
@@ -127,6 +130,12 @@ w.close()
 `,
     { env: process.env }
   );
+  index = scratch('index');
+  wheel(index, DIST, '0.1.0');
+  wheel(index, DIST, '0.2.0');
+  wheel(index, 'dummy-app', '0.9', `${DIST}==0.1.0`);
+  wheel(index, 'dummy-app', '1.0', `${DIST}==0.2.0`);
+  wheel(index, 'ipykernel', '1.0', DIST);
 });
 
 afterAll(() => {
@@ -389,6 +398,24 @@ function listPackages(python: string, ...dists: string[]) {
 describe('#listCode()', () => {
   let dists: string;
 
+  function requiring(name: string, ...requires: string[]) {
+    const lines = requires.map(item => `Requires-Dist: ${item}\n`).join('');
+    fakeDist(
+      dists,
+      name,
+      '1.0',
+      `Metadata-Version: 2.1\nName: ${name}\nVersion: 1.0\n${lines}`
+    );
+  }
+
+  /** The listed names that are marked essential, among the fake ones. */
+  function essential(...names: string[]) {
+    const rows = listPackages(makeVenv(), dists).reply?.packages ?? [];
+    return rows
+      .filter(row => names.includes(row.name) && row.essential)
+      .map(row => row.name);
+  }
+
   beforeEach(() => {
     dists = scratch('dists');
     fakeDist(dists, 'dummy-pkg', '1.0');
@@ -492,6 +519,39 @@ print("SAME" if ns == before else "CHANGED " + json.dumps(sorted(ns)))
     const { reply } = listPackages(makeVenv(true), dists);
     expect(reply?.packages).toHaveLength(MAX_PACKAGES);
   });
+
+  it('should mark ipykernel and what it requires', () => {
+    requiring('ipykernel', 'dummy-pkg>=1');
+    expect(essential('ipykernel', 'dummy-pkg')).toEqual([
+      'dummy-pkg',
+      'ipykernel'
+    ]);
+  });
+
+  it('should mark indirect requirements', () => {
+    requiring('ipykernel', 'middle');
+    requiring('middle', 'Deep_One (>=1) ; python_version > "3"');
+    requiring('deep-one');
+    expect(essential('deep-one')).toEqual(['deep-one']);
+  });
+
+  it('should not mark a package that only depends on them', () => {
+    requiring('ipykernel', 'dummy-pkg');
+    requiring('dummy-app', 'ipykernel');
+    expect(essential('dummy-app', 'ipykernel')).toEqual(['ipykernel']);
+  });
+
+  it('should not mark a requirement of an extra', () => {
+    requiring('ipykernel', 'optional-one; extra == "test"');
+    requiring('optional-one');
+    expect(essential('optional-one', 'ipykernel')).toEqual(['ipykernel']);
+  });
+
+  it('should mark nothing without ipykernel', () => {
+    requiring('dummy-app', 'dummy-pkg');
+    const rows = listPackages(makeVenv(), dists).reply?.packages ?? [];
+    expect(rows.filter(row => 'essential' in row)).toEqual([]);
+  });
 });
 
 describe('#parseList()', () => {
@@ -530,6 +590,19 @@ describe('#parseList()', () => {
       parseList(JSON.stringify({ ...reply, packages: [{ name: 'a' }] }))
     ).toBeNull();
   });
+
+  it('should keep the essential mark', () => {
+    const marked = {
+      venv: true,
+      packages: [{ name: 'a', version: '1', essential: true }]
+    };
+    expect(parseList(JSON.stringify(marked))).toEqual(marked);
+  });
+
+  it('should reject an essential that is not true', () => {
+    const packages = [{ name: 'a', version: '1', essential: 'yes' }];
+    expect(parseList(JSON.stringify({ ...reply, packages }))).toBeNull();
+  });
 });
 
 /** Build a tiny pure-Python wheel in `dir` and return its path. */
@@ -567,21 +640,25 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w") as w:
   return file;
 }
 
+/** An environment whose only index is the local wheels. */
+function offline(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return baseEnv({ PIP_FIND_LINKS: index, ...extra });
+}
+
+function installed(python: string) {
+  const out = runPython(python, listCode(), { env: offline() });
+  return parseList(out.stdout)?.packages ?? [];
+}
+
+/** A venv without pip, so that the fake uv is the installer. */
+function uvVenv() {
+  const python = makeVenv(true);
+  const log = fakeUv();
+  const env = offline({ PATH: fakeUvPath() });
+  return { python, log, env };
+}
+
 describe('#addCode()', () => {
-  let addWheels: string;
-
-  beforeAll(() => {
-    addWheels = scratch('add-wheels');
-    wheel(addWheels, DIST, '0.1.0');
-    wheel(addWheels, DIST, '0.2.0');
-    wheel(addWheels, 'dummy-app', '1.0', `${DIST}==0.2.0`);
-  });
-
-  /** An environment whose only index is the local wheels. */
-  function offline(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-    return baseEnv({ PIP_FIND_LINKS: addWheels, ...extra });
-  }
-
   function add(
     python: string,
     name: string,
@@ -591,19 +668,6 @@ describe('#addCode()', () => {
   ) {
     const source = before + addCode({ name, version });
     return parseAdd(runPython(python, source, { env }).stdout);
-  }
-
-  function installed(python: string) {
-    const out = runPython(python, listCode(), { env: offline() });
-    return parseList(out.stdout)?.packages ?? [];
-  }
-
-  /** A venv without pip, so that the fake uv is the installer. */
-  function uvVenv() {
-    const python = makeVenv(true);
-    const log = fakeUv();
-    const env = offline({ PATH: fakeUvPath() });
-    return { python, log, env };
   }
 
   /** A venv that holds dummy-pkg 0.1.0. */
@@ -796,7 +860,7 @@ print("SAME" if ns == before else "CHANGED " + json.dumps(sorted(ns)))
     const { python } = uvVenv();
     const env = offline({
       PATH: fakeUvPath(),
-      FAKE_UV_INSTALLS: path.join(addWheels, 'dummy_pkg-0.1.0-py3-none-any.whl')
+      FAKE_UV_INSTALLS: path.join(index, 'dummy_pkg-0.1.0-py3-none-any.whl')
     });
     expect(add(python, DIST, '0.2.0', env)).toMatchObject({
       status: 'failed',
@@ -874,5 +938,284 @@ describe('#parseAdd()', () => {
 
   it('should reject a changed entry without a version', () => {
     expect(parse({ ...added, changed: [{ name: 'a', from: '1' }] })).toBeNull();
+  });
+});
+
+describe('#changeCode()', () => {
+  function install(python: string, name: string, version = '') {
+    runPython(python, addCode({ name, version }), { env: offline() });
+  }
+
+  /** A venv that holds `name`; dummy-pkg 0.1.0 by default. */
+  function holding(name = DIST, version = '0.1.0'): string {
+    const python = makeVenv();
+    install(python, name, version);
+    return python;
+  }
+
+  /** A venv where ipykernel makes dummy-pkg 0.2.0 essential. */
+  function kernelVenv(): string {
+    return holding('ipykernel', '');
+  }
+
+  function change(
+    python: string,
+    name = DIST,
+    version = '',
+    options: {
+      confirmed?: boolean;
+      env?: NodeJS.ProcessEnv;
+      before?: string;
+    } = {}
+  ) {
+    const { confirmed = false, env = offline(), before = '' } = options;
+    const source = before + changeCode({ name, version, confirmed });
+    return parseChange(runPython(python, source, { env }).stdout);
+  }
+
+  function version(python: string, name = DIST) {
+    return installed(python).find(row => row.name === name)?.version;
+  }
+
+  /** A venv without pip that holds dummy-pkg 0.1.0, and an unused fake uv. */
+  function oldUvVenv() {
+    const { python, env } = uvVenv();
+    const file = path.join(index, 'dummy_pkg-0.1.0-py3-none-any.whl');
+    runPython(python, addCode({ name: DIST, version: '' }), {
+      env: offline({ PATH: fakeUvPath(), FAKE_UV_INSTALLS: file })
+    });
+    return { python, env, log: fakeUv() };
+  }
+
+  /** The reply to a request, and whether the installer ran. */
+  function refusal(name: string, asked = '') {
+    const { python, log, env } = uvVenv();
+    const reply = change(python, name, asked, { env });
+    return { reply, ran: fs.existsSync(log) };
+  }
+
+  const refused = (code: string) => ({
+    reply: { status: 'refused', code },
+    ran: false
+  });
+
+  it('should update to the newest version', () => {
+    const python = holding();
+    expect(change(python)).toMatchObject({
+      status: 'changed',
+      from: '0.1.0',
+      version: '0.2.0'
+    });
+    expect(version(python)).toBe('0.2.0');
+  });
+
+  it('should move to an older version', () => {
+    const python = holding(DIST, '0.2.0');
+    expect(change(python, DIST, '0.1.0')).toMatchObject({ status: 'changed' });
+    expect(version(python)).toBe('0.1.0');
+  });
+
+  it('should move to a newer version', () => {
+    const python = holding();
+    expect(change(python, DIST, '0.2.0')).toMatchObject({ status: 'changed' });
+    expect(version(python)).toBe('0.2.0');
+  });
+
+  it('should upgrade only that package with uv', () => {
+    const { python, log, env } = oldUvVenv();
+    change(python, DIST, '', { env });
+    expect(fs.readFileSync(log, 'utf8').trim()).toBe(
+      `pip install --python ${python} --upgrade-package ${DIST} ${DIST}`
+    );
+  });
+
+  it('should say the newest version is already there', () => {
+    expect(change(holding(DIST, '0.2.0'))).toEqual({
+      status: 'same',
+      version: '0.2.0'
+    });
+  });
+
+  it('should not run the installer for the same version', () => {
+    const { python, log, env } = oldUvVenv();
+    expect(change(python, DIST, '0.1.0', { env })).toEqual({
+      status: 'same',
+      version: '0.1.0'
+    });
+    expect(fs.existsSync(log)).toBe(false);
+  });
+
+  it('should refuse a package that is not installed', () => {
+    expect(refusal('no-such-pkg')).toEqual(refused('notInstalled'));
+  });
+
+  it('should report a version that does not exist', () => {
+    const python = holding();
+    expect(change(python, DIST, '9.9.9')).toMatchObject({ status: 'failed' });
+    expect(version(python)).toBe('0.1.0');
+  });
+
+  it('should report a missing installer', () => {
+    const { python } = oldUvVenv();
+    const env = offline({ PATH: scratch('empty') });
+    expect(change(python, DIST, '', { env })).toMatchObject({
+      status: 'failed',
+      reason: 'No pip or uv found in this environment'
+    });
+    expect(version(python)).toBe('0.1.0');
+  });
+
+  it('should refuse outside a venv', () => {
+    expect(change(BASE)).toEqual({ status: 'refused', code: 'notVenv' });
+  });
+
+  it('should fail when another version than asked is installed', () => {
+    const { python, env } = oldUvVenv();
+    const file = path.join(index, 'dummy_pkg-0.1.0-py3-none-any.whl');
+    const reply = change(python, DIST, '0.2.0', {
+      env: { ...env, FAKE_UV_INSTALLS: file }
+    });
+    expect(reply).toMatchObject({
+      status: 'failed',
+      reason: `Asked for ${DIST} 0.2.0, but 0.1.0 is installed`
+    });
+  });
+
+  it("should not touch the user's names", () => {
+    const before = 'json = 1\nre = 2\nbefore = set(globals())\n';
+    const after =
+      '\nprint(json, re, sorted(set(globals()) - before - {"before"}))\n';
+    const source =
+      before + changeCode({ name: 'x', version: '', confirmed: false }) + after;
+    const out = runPython(makeVenv(), source, { env: offline() });
+    expect(out.stdout.trim().split('\n').pop()).toBe('1 2 []');
+  });
+
+  it('should change an essential package when confirmed', () => {
+    const python = kernelVenv();
+    expect(change(python, DIST, '0.1.0', { confirmed: true })).toMatchObject({
+      status: 'changed'
+    });
+  });
+
+  it('should ask for a restart when the package is loaded', () => {
+    const python = holding();
+    expect(
+      change(python, DIST, '', { before: 'import dummy_pkg\n' })
+    ).toMatchObject({ restart: true });
+  });
+
+  it('should not list the package itself as also changed', () => {
+    expect(change(holding())).toMatchObject({ changed: [] });
+  });
+
+  it('should list other packages that moved', () => {
+    const python = holding('dummy-app', '0.9');
+    expect(change(python, 'dummy-app')).toMatchObject({
+      changed: [{ name: DIST, from: '0.1.0', to: '0.2.0' }]
+    });
+  });
+
+  it('should report a broken requirement', () => {
+    const python = holding('dummy-app', '1.0');
+    const reply = change(python, DIST, '0.1.0');
+    expect(reply).toMatchObject({ status: 'changed', conflicts: true });
+    expect(reply?.status === 'changed' && reply.details).toContain('dummy-app');
+  });
+
+  it('should refuse an essential package not confirmed', () => {
+    const python = kernelVenv();
+    expect(change(python, DIST, '0.1.0')).toEqual({
+      status: 'refused',
+      code: 'essential'
+    });
+    expect(version(python)).toBe('0.2.0');
+  });
+
+  it('should not ask for a restart when nothing is loaded', () => {
+    expect(change(holding())).toMatchObject({ restart: false });
+  });
+
+  it('should not report a conflict when all is met', () => {
+    expect(change(holding())).toMatchObject({ conflicts: false, details: '' });
+  });
+
+  it('should hide passwords in the details', () => {
+    const { python, env } = oldUvVenv();
+    const reply = change(python, DIST, '', {
+      env: {
+        ...env,
+        FAKE_UV_OUTPUT: 'error: https://user:fakeSecret@example.test/simple'
+      }
+    });
+    expect(reply).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(reply)).not.toContain('fakeSecret');
+  });
+
+  it('should not run code from the name', () => {
+    expect(refusal('"); open("x","w"); ("')).toEqual(refused('name'));
+  });
+
+  it('should refuse an option or an address as a name', () => {
+    for (const name of ['--user', 'https://x/y.whl', 'a\n']) {
+      expect(refusal(name)).toEqual(refused('name'));
+    }
+  });
+
+  it('should refuse a version that is not exact', () => {
+    for (const asked of ['>=0', '1 --pre']) {
+      expect(refusal(DIST, asked)).toEqual(refused('version'));
+    }
+  });
+
+  it('should refuse a version that ends like an archive', () => {
+    expect(refusal(DIST, '1.0+a.zip')).toEqual(refused('version'));
+  });
+});
+
+describe('#parseChange()', () => {
+  const changed = {
+    status: 'changed',
+    from: '1',
+    version: '2',
+    restart: false,
+    changed: [{ name: 'a', from: '1', to: '2' }],
+    conflicts: false,
+    details: ''
+  };
+  const parse = (value: object) => parseChange(JSON.stringify(value));
+
+  it('should return each kind of reply', () => {
+    for (const value of [
+      changed,
+      { status: 'same', version: '1' },
+      { status: 'refused', code: 'essential' },
+      { status: 'failed', reason: 'r', details: 'd' }
+    ]) {
+      expect(parse(value)).toEqual(value);
+    }
+  });
+
+  it('should reject empty output', () => {
+    expect(parseChange('')).toBeNull();
+  });
+
+  it('should reject an unknown status or code', () => {
+    expect(parse({ status: 'x' })).toBeNull();
+    expect(parse({ status: 'refused', code: 'x' })).toBeNull();
+  });
+
+  it('should reject a changed reply with a wrong field', () => {
+    const wrong = {
+      from: '',
+      version: 1,
+      restart: 'no',
+      changed: [{ name: 'a' }],
+      conflicts: 'no',
+      details: null
+    };
+    for (const [key, value] of Object.entries(wrong)) {
+      expect(parse({ ...changed, [key]: value })).toBeNull();
+    }
   });
 });

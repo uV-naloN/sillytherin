@@ -8,7 +8,7 @@ import type { IAddReply } from './kernelcode';
 import { addCode, parseAdd } from './kernelcode';
 import { runSnippet } from './kernelrun';
 import type { IPackageSpec } from './packagespec';
-import { detailsAction, showToast } from './toasts';
+import { detailsAction, movedText, showToast } from './toasts';
 
 /**
  * Add one package in the kernel's venv and report it in a toast; never rejects.
@@ -48,10 +48,7 @@ export async function addPackage(
         trans.__('Installed %1 %2. (%3)', spec.name, reply.version, where)
       ];
       if (reply.changed.length > 0) {
-        const changed = reply.changed
-          .map(item => `${item.name} ${item.from} → ${item.to}`)
-          .join(', ');
-        parts.push(trans.__('Also changed: %1', changed));
+        parts.push(movedText(reply.changed, trans));
       }
       if (reply.restart) {
         parts.push(trans.__('Restart the notebook to use the new versions.'));

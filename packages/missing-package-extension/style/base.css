@@ -32,7 +32,8 @@
 
 .jp-PackagesPanel-row {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
   padding: 2px 12px;
 }
 
@@ -52,6 +53,7 @@
 }
 
 .jp-PackagesPanel-name {
+  flex: 1 1 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
