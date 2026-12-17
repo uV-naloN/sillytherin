@@ -4,6 +4,7 @@
 import { Dialog, Notification, showDialog } from '@jupyterlab/apputils';
 import type { TranslationBundle } from '@jupyterlab/translation';
 import { Widget } from '@lumino/widgets';
+import type { IChangedPackage } from './kernelcode';
 
 /**
  * Update the toast `id`, or emit a new one; returns the id now shown.
@@ -43,4 +44,17 @@ export function detailsAction(
       });
     }
   };
+}
+
+/**
+ * The sentence that lists the other packages whose version moved.
+ */
+export function movedText(
+  changed: IChangedPackage[],
+  trans: TranslationBundle
+): string {
+  const list = changed
+    .map(item => `${item.name} ${item.from} → ${item.to}`)
+    .join(', ');
+  return trans.__('Also changed: %1', list);
 }

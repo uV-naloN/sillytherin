@@ -1,11 +1,14 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
+import { Notification } from '@jupyterlab/apputils';
 import type { ITranslator, TranslationBundle } from '@jupyterlab/translation';
 import { nullTranslator } from '@jupyterlab/translation';
 import { VDomRenderer } from '@jupyterlab/ui-components';
 import type { Message } from '@lumino/messaging';
 import * as React from 'react';
+import { askVersion, confirmEssential } from './changedialogs';
+import type { IPackage } from './kernelcode';
 import type { PackagesModel } from './packagesmodel';
 import type { IPackageSpec } from './packagespec';
 import { parseSpec } from './packagespec';
@@ -89,7 +92,7 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
         ) : null}
         {state.kind === 'ready' ? (
           <AddForm
-            disabled={!state.venv || model.adding}
+            disabled={!state.venv || model.busy}
             trans={trans}
             onAdd={spec => void model.add(spec)}
           />
@@ -97,10 +100,14 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
         {state.kind === 'ready' ? (
           <ul className="jp-PackagesPanel-list">
             {state.packages.map(item => (
-              <li className="jp-PackagesPanel-row" key={item.name}>
-                <span className="jp-PackagesPanel-name">{item.name}</span>
-                <span className="jp-PackagesPanel-version">{item.version}</span>
-              </li>
+              <PackageRow
+                key={item.name}
+                item={item}
+                disabled={!state.venv || model.busy}
+                trans={trans}
+                onUpdate={() => void this._update(item)}
+                onVersion={() => void this._pickVersion(item)}
+              />
             ))}
           </ul>
         ) : null}
@@ -109,7 +116,85 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
     );
   }
 
+  private async _update(item: IPackage): Promise<void> {
+    const model = this.model;
+    // The kernel of the click, even if another notebook is shown later.
+    const kernelId = model?.kernelId;
+    if (!model || !kernelId) {
+      return;
+    }
+    if (item.essential && !(await confirmEssential(item, this._trans))) {
+      return;
+    }
+    await model.change(
+      { name: item.name, version: '', confirmed: item.essential === true },
+      kernelId
+    );
+  }
+
+  private async _pickVersion(item: IPackage): Promise<void> {
+    const model = this.model;
+    const kernelId = model?.kernelId;
+    if (!model || !kernelId) {
+      return;
+    }
+    const typed = await askVersion(item, this._trans);
+    if (typed === null) {
+      return;
+    }
+    const result = parseSpec(item.name, typed);
+    // An empty version would mean update.
+    if (!result.ok || result.spec.version === '') {
+      Notification.warning(
+        this._trans.__('Enter one exact version, such as 2.2.3.'),
+        { autoClose: 5000 }
+      );
+      return;
+    }
+    await model.change(
+      { ...result.spec, confirmed: item.essential === true },
+      kernelId
+    );
+  }
+
   private _trans: TranslationBundle;
+}
+
+/**
+ * One package with its version.
+ */
+function PackageRow(props: {
+  item: IPackage;
+  disabled: boolean;
+  trans: TranslationBundle;
+  onUpdate: () => void;
+  onVersion: () => void;
+}): JSX.Element {
+  const { item, disabled, trans } = props;
+  return (
+    <li className="jp-PackagesPanel-row">
+      <span className="jp-PackagesPanel-name">{item.name}</span>
+      <span className="jp-PackagesPanel-version">{item.version}</span>
+      {parseSpec(item.name, '').ok ? (
+        <>
+          <button
+            className="jp-mod-styled jp-PackagesPanel-update"
+            disabled={disabled}
+            onClick={props.onUpdate}
+          >
+            {trans.__('Update')}
+          </button>
+          <button
+            className="jp-mod-styled jp-PackagesPanel-pickVersion"
+            disabled={disabled}
+            onClick={props.onVersion}
+          >
+            {trans.__('Version…')}
+          </button>
+        </>
+      ) : null}
+    </li>
+  );
 }
 
 /**
