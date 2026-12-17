@@ -16,7 +16,9 @@ import {
   parseChange,
   parseCheck,
   parseInstall,
-  parseList
+  parseList,
+  parseRemove,
+  removeCode
 } from '../src/kernelcode';
 
 jest.setTimeout(180000);
@@ -89,6 +91,11 @@ echo "$@" > "${log}"
 if [ -n "$FAKE_UV_INSTALLS" ]; then
   site=$("$4" -c 'import site; print(site.getsitepackages()[0])')
   "$4" -m zipfile -e "$FAKE_UV_INSTALLS" "$site"
+  exit 0
+fi
+if [ -n "$FAKE_UV_REMOVES" ]; then
+  site=$("$4" -c 'import site; print(site.getsitepackages()[0])')
+  rm -rf "$site/$FAKE_UV_REMOVES"
   exit 0
 fi
 if [ -n "$FAKE_UV_OUTPUT" ]; then printf '%s' "$FAKE_UV_OUTPUT"; exit 1; fi
@@ -382,7 +389,9 @@ function fakeDist(
   version: string,
   metadata = `Metadata-Version: 2.1\nName: ${name}\nVersion: ${version}\n`
 ): void {
-  const info = path.join(dir, `${name}-${version}.dist-info`);
+  // Installers write "_" for "-"; lookups by name rely on it.
+  const module = name.replace(/-/g, '_');
+  const info = path.join(dir, `${module}-${version}.dist-info`);
   fs.mkdirSync(info, { recursive: true });
   fs.writeFileSync(path.join(info, 'METADATA'), metadata);
 }
@@ -414,6 +423,14 @@ describe('#listCode()', () => {
     return rows
       .filter(row => names.includes(row.name) && row.essential)
       .map(row => row.name);
+  }
+
+  /** One listed row, read where `packaging` can check markers. */
+  function row(name: string) {
+    const python = withPackaging(makeVenv());
+    return listPackages(python, dists).reply?.packages.find(
+      item => item.name === name
+    );
   }
 
   beforeEach(() => {
@@ -554,28 +571,32 @@ print("SAME" if ns == before else "CHANGED " + json.dumps(sorted(ns)))
   });
 
   it('should name the packages that require a package', () => {
-    // ipykernel and dummy-app require dummy-pkg · requiredBy lists both, sorted
-    throw new Error('TODO: not implemented');
+    requiring('ipykernel', 'dummy-pkg');
+    requiring('dummy-app', 'dummy-pkg');
+    expect(row('dummy-pkg')?.requiredBy).toEqual(['dummy-app', 'ipykernel']);
   });
 
   it('should follow a requirement whose marker applies', () => {
-    // marker python_version >= "3" · essential and named in requiredBy
-    throw new Error('TODO: not implemented');
+    requiring('ipykernel', 'dummy-pkg; python_version >= "3"');
+    expect(row('dummy-pkg')).toMatchObject({
+      essential: true,
+      requiredBy: ['ipykernel']
+    });
   });
 
   it('should skip a requirement for another platform', () => {
-    // marker sys_platform == "win32" · not essential, not named
-    throw new Error('TODO: not implemented');
+    requiring('ipykernel', 'dummy-pkg; sys_platform == "win32"');
+    expect(row('dummy-pkg')).toEqual({ name: 'dummy-pkg', version: '1.0' });
   });
 
   it("should not name an extra's requirement", () => {
-    // marker extra == "test" · not named
-    throw new Error('TODO: not implemented');
+    requiring('dummy-app', 'dummy-pkg; extra == "test"');
+    expect(row('dummy-pkg')?.requiredBy).toBeUndefined();
   });
 
   it('should leave out requiredBy when nothing needs it', () => {
-    // dummy-app has no requiredBy key
-    throw new Error('TODO: not implemented');
+    requiring('dummy-app', 'dummy-pkg');
+    expect(row('dummy-app')).toEqual({ name: 'dummy-app', version: '1.0' });
   });
 });
 
@@ -630,13 +651,17 @@ describe('#parseList()', () => {
   });
 
   it('should keep requiredBy', () => {
-    // a row with requiredBy · kept
-    throw new Error('TODO: not implemented');
+    const packages = [{ name: 'a', version: '1', requiredBy: ['b'] }];
+    const stdout = JSON.stringify({ ...reply, packages });
+    expect(parseList(stdout)?.packages).toEqual(packages);
   });
 
   it('should reject a wrong requiredBy', () => {
-    // string, empty, number inside, 21 names · null
-    throw new Error('TODO: not implemented');
+    const many = Array.from({ length: 21 }, (_, i) => `p${i}`);
+    for (const requiredBy of ['b', [], [1], [''], many]) {
+      const packages = [{ name: 'a', version: '1', requiredBy }];
+      expect(parseList(JSON.stringify({ ...reply, packages }))).toBeNull();
+    }
   });
 });
 
@@ -691,6 +716,85 @@ function uvVenv() {
   const log = fakeUv();
   const env = offline({ PATH: fakeUvPath() });
   return { python, log, env };
+}
+
+function install(python: string, name: string, version = '') {
+  runPython(python, addCode({ name, version }), { env: offline() });
+}
+
+/** A venv that holds `name`; dummy-pkg 0.1.0 by default. */
+function holding(name = DIST, version = '0.1.0'): string {
+  const python = makeVenv();
+  install(python, name, version);
+  return python;
+}
+
+/** A venv where ipykernel makes dummy-pkg 0.2.0 essential. */
+function kernelVenv(): string {
+  return holding('ipykernel', '');
+}
+
+function change(
+  python: string,
+  name = DIST,
+  version = '',
+  options: {
+    confirmed?: boolean;
+    env?: NodeJS.ProcessEnv;
+    before?: string;
+  } = {}
+) {
+  const { confirmed = false, env = offline(), before = '' } = options;
+  const source = before + changeCode({ name, version, confirmed });
+  return parseChange(runPython(python, source, { env }).stdout);
+}
+
+function version(python: string, name = DIST) {
+  return installed(python).find(row => row.name === name)?.version;
+}
+
+/** A venv without pip that holds dummy-pkg 0.1.0, and an unused fake uv. */
+function oldUvVenv() {
+  const { python, env } = uvVenv();
+  const file = path.join(index, 'dummy_pkg-0.1.0-py3-none-any.whl');
+  runPython(python, addCode({ name: DIST, version: '' }), {
+    env: offline({ PATH: fakeUvPath(), FAKE_UV_INSTALLS: file })
+  });
+  return { python, env, log: fakeUv() };
+}
+
+/** The reply to a request, and whether the installer ran. */
+function refusal(name: string, asked = '') {
+  const { python, log, env } = uvVenv();
+  const reply = change(python, name, asked, { env });
+  return { reply, ran: fs.existsSync(log) };
+}
+
+const refused = (code: string) => ({
+  reply: { status: 'refused', code },
+  ran: false
+});
+
+/** Make `packaging` importable in a venv, from the copy that pip bundles. */
+function withPackaging(python: string): string {
+  runPython(
+    python,
+    `import os, site, pip
+with open(os.path.join(site.getsitepackages()[0], "vendor.pth"), "w") as f:
+    f.write(os.path.join(os.path.dirname(pip.__file__), "_vendor"))
+`
+  );
+  return python;
+}
+
+function remove(
+  python: string,
+  name = DIST,
+  options: { env?: NodeJS.ProcessEnv; before?: string } = {}
+) {
+  const { env = offline(), before = '' } = options;
+  const source = before + removeCode({ name });
+  return parseRemove(runPython(python, source, { env }).stdout);
 }
 
 describe('#addCode()', () => {
@@ -977,63 +1081,6 @@ describe('#parseAdd()', () => {
 });
 
 describe('#changeCode()', () => {
-  function install(python: string, name: string, version = '') {
-    runPython(python, addCode({ name, version }), { env: offline() });
-  }
-
-  /** A venv that holds `name`; dummy-pkg 0.1.0 by default. */
-  function holding(name = DIST, version = '0.1.0'): string {
-    const python = makeVenv();
-    install(python, name, version);
-    return python;
-  }
-
-  /** A venv where ipykernel makes dummy-pkg 0.2.0 essential. */
-  function kernelVenv(): string {
-    return holding('ipykernel', '');
-  }
-
-  function change(
-    python: string,
-    name = DIST,
-    version = '',
-    options: {
-      confirmed?: boolean;
-      env?: NodeJS.ProcessEnv;
-      before?: string;
-    } = {}
-  ) {
-    const { confirmed = false, env = offline(), before = '' } = options;
-    const source = before + changeCode({ name, version, confirmed });
-    return parseChange(runPython(python, source, { env }).stdout);
-  }
-
-  function version(python: string, name = DIST) {
-    return installed(python).find(row => row.name === name)?.version;
-  }
-
-  /** A venv without pip that holds dummy-pkg 0.1.0, and an unused fake uv. */
-  function oldUvVenv() {
-    const { python, env } = uvVenv();
-    const file = path.join(index, 'dummy_pkg-0.1.0-py3-none-any.whl');
-    runPython(python, addCode({ name: DIST, version: '' }), {
-      env: offline({ PATH: fakeUvPath(), FAKE_UV_INSTALLS: file })
-    });
-    return { python, env, log: fakeUv() };
-  }
-
-  /** The reply to a request, and whether the installer ran. */
-  function refusal(name: string, asked = '') {
-    const { python, log, env } = uvVenv();
-    const reply = change(python, name, asked, { env });
-    return { reply, ran: fs.existsSync(log) };
-  }
-
-  const refused = (code: string) => ({
-    reply: { status: 'refused', code },
-    ran: false
-  });
-
   it('should update to the newest version', () => {
     const python = holding();
     expect(change(python)).toMatchObject({
@@ -1256,101 +1303,160 @@ describe('#parseChange()', () => {
 });
 
 describe('#removeCode()', () => {
-  // Baseline: a venv with dummy-pkg 0.1.0; remove it.
+  const DIST_INFO = 'dummy_pkg-0.1.0.dist-info';
+
+  /** The reply to a request, and whether the fake uv ran. */
+  function removal(name: string) {
+    const { python, log, env } = uvVenv();
+    return {
+      reply: remove(python, name, { env }),
+      ran: fs.existsSync(log)
+    };
+  }
+
   it('should remove a package', () => {
-    // removed, 0.1.0 · not in the list
-    throw new Error('TODO: not implemented');
+    const python = holding();
+    expect(remove(python)).toEqual({
+      status: 'removed',
+      version: '0.1.0',
+      restart: false
+    });
+    expect(version(python)).toBeUndefined();
   });
 
   it('should ask for a restart when the package is loaded', () => {
-    // import dummy_pkg first · restart true
-    throw new Error('TODO: not implemented');
+    expect(
+      remove(holding(), DIST, { before: 'import dummy_pkg\n' })
+    ).toMatchObject({ status: 'removed', restart: true });
   });
 
   it('should remove with uv', () => {
-    // venv without pip, fake uv removes · argv is pip uninstall for dummy-pkg · removed
-    throw new Error('TODO: not implemented');
+    const { python, env, log } = oldUvVenv();
+    const reply = remove(python, DIST, {
+      env: { ...env, FAKE_UV_REMOVES: DIST_INFO }
+    });
+    expect(reply).toMatchObject({ status: 'removed' });
+    expect(fs.readFileSync(log, 'utf8').trim()).toBe(
+      `pip uninstall --python ${python} ${DIST}`
+    );
   });
 
   it('should keep what only the removed package needed', () => {
-    // remove dummy-app · dummy-pkg still listed
-    throw new Error('TODO: not implemented');
+    const python = holding('dummy-app', '1.0');
+    expect(remove(python, 'dummy-app')).toMatchObject({ status: 'removed' });
+    expect(version(python)).toBe('0.2.0');
   });
 
   it('should not ask for a restart when nothing is loaded', () => {
-    // restart false
-    throw new Error('TODO: not implemented');
+    expect(remove(holding())).toMatchObject({ restart: false });
   });
 
   it('should refuse a package that is not installed', () => {
-    // no-such-pkg · refused notInstalled, no installer
-    throw new Error('TODO: not implemented');
+    expect(removal('no-such-pkg')).toEqual(refused('notInstalled'));
   });
 
   it('should refuse outside a venv', () => {
-    // base Python · refused notVenv, no installer
-    throw new Error('TODO: not implemented');
+    expect(remove(BASE)).toEqual({ status: 'refused', code: 'notVenv' });
   });
 
   it('should report a missing installer', () => {
-    // no pip, no uv · failed, still listed
-    throw new Error('TODO: not implemented');
+    const { python } = oldUvVenv();
+    const env = offline({ PATH: scratch('empty') });
+    expect(remove(python, DIST, { env })).toMatchObject({
+      status: 'failed',
+      reason: 'No pip or uv found in this environment'
+    });
+    expect(version(python)).toBe('0.1.0');
   });
 
   it('should report an installer failure without secrets', () => {
-    // fake uv prints an index password and fails · failed, password absent, still listed
-    throw new Error('TODO: not implemented');
+    const { python, env } = oldUvVenv();
+    const reply = remove(python, DIST, {
+      env: {
+        ...env,
+        FAKE_UV_OUTPUT: 'error: https://user:fakeSecret@example.test/simple'
+      }
+    });
+    expect(reply).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(reply)).not.toContain('fakeSecret');
+    expect(version(python)).toBe('0.1.0');
   });
 
   it('should fail when the package is still installed', () => {
-    // fake uv exits 0 and removes nothing · failed, says still installed
-    throw new Error('TODO: not implemented');
+    const { python, env } = oldUvVenv();
+    expect(remove(python, DIST, { env })).toMatchObject({
+      status: 'failed',
+      reason: `${DIST} 0.1.0 is still installed, possibly outside this venv`
+    });
   });
 
   it("should not touch the user's names", () => {
-    // sentinels, then exec · unchanged, no new names
-    throw new Error('TODO: not implemented');
+    const before = 'json = 1\nre = 2\nbefore = set(globals())\n';
+    const after =
+      '\nprint(json, re, sorted(set(globals()) - before - {"before"}))\n';
+    const source = before + removeCode({ name: 'x' }) + after;
+    const out = runPython(makeVenv(), source, { env: offline() });
+    expect(out.stdout.trim().split('\n').pop()).toBe('1 2 []');
   });
 
   it('should refuse ipykernel and what it requires', () => {
-    // both names, also as IPyKernel · refused essential, no installer, still listed
-    throw new Error('TODO: not implemented');
+    const python = kernelVenv();
+    for (const name of ['IPyKernel', DIST]) {
+      expect(remove(python, name)).toEqual({
+        status: 'refused',
+        code: 'essential'
+      });
+    }
+    expect(version(python, 'ipykernel')).toBe('1.0');
+    expect(version(python)).toBe('0.2.0');
   });
 
   it('should refuse pip', () => {
-    // pip and PIP · refused installer, no installer run
-    throw new Error('TODO: not implemented');
+    const python = makeVenv();
+    for (const name of ['pip', 'PIP']) {
+      expect(remove(python, name)).toEqual({
+        status: 'refused',
+        code: 'installer'
+      });
+    }
+    expect(version(python, 'pip')).toBeDefined();
   });
 
   it('should not run code from the name', () => {
-    // name '"); open("x","w"); ("' · refused name, no file x
-    throw new Error('TODO: not implemented');
+    expect(removal('"); open("x","w"); ("')).toEqual(refused('name'));
   });
 
   it('should refuse an option or an address as a name', () => {
-    // --all, a wheel URL, a trailing newline · refused name, no installer
-    throw new Error('TODO: not implemented');
+    for (const name of ['--all', 'https://x/y.whl', 'a\n']) {
+      expect(removal(name)).toEqual(refused('name'));
+    }
   });
 });
 
 describe('#parseRemove()', () => {
   it('should return each kind of reply', () => {
-    // removed, refused, failed · equal
-    throw new Error('TODO: not implemented');
+    for (const value of [
+      { status: 'removed', version: '1', restart: true },
+      { status: 'refused', code: 'installer' },
+      { status: 'failed', reason: 'r', details: 'd' }
+    ]) {
+      expect(parseRemove(JSON.stringify(value))).toEqual(value);
+    }
   });
 
   it('should reject empty output', () => {
-    // empty string · null
-    throw new Error('TODO: not implemented');
+    expect(parseRemove('')).toBeNull();
   });
 
   it('should reject an unknown status or code', () => {
-    // status x, code x · null
-    throw new Error('TODO: not implemented');
+    expect(parseRemove('{"status":"x"}')).toBeNull();
+    expect(parseRemove('{"status":"refused","code":"x"}')).toBeNull();
   });
 
   it('should reject a removed reply with a wrong field', () => {
-    // each field wrong in turn · null
-    throw new Error('TODO: not implemented');
+    const valid = { status: 'removed', version: '1', restart: false };
+    for (const wrong of [{ version: '' }, { restart: 'no' }]) {
+      expect(parseRemove(JSON.stringify({ ...valid, ...wrong }))).toBeNull();
+    }
   });
 });

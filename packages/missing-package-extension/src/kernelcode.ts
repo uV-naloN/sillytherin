@@ -55,8 +55,8 @@ const PY_INSTALLER = String.raw`def installer_env():
     return env
 
 
-def installer(env):
-    has_pip = subprocess.run(
+def has_pip(env):
+    return subprocess.run(
         [sys.executable, "-m", "pip", "--version"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -64,11 +64,23 @@ def installer(env):
         cwd=sys.prefix,
         env=env,
     ).returncode == 0
-    if has_pip:
+
+
+def installer(env):
+    if has_pip(env):
         return [sys.executable, "-m", "pip", "install", "--no-input"]
     uv = shutil.which("uv", path=env.get("PATH"))
     if uv:
         return [uv, "pip", "install", "--python", sys.executable]
+    return None
+
+
+def uninstaller(env):
+    if has_pip(env):
+        return [sys.executable, "-m", "pip", "uninstall", "--yes", "--no-input"]
+    uv = shutil.which("uv", path=env.get("PATH"))
+    if uv:
+        return [uv, "pip", "uninstall", "--python", sys.executable]
     return None
 
 
@@ -124,27 +136,45 @@ def normalise(name):
 `;
 
 /**
- * Python that names the packages the kernel needs in order to run, given the
- * result of `installed()` (a dict keyed by normalised name): a set of those keys.
+ * Python that reads requirements, given the result of `installed()` (a dict
+ * keyed by normalised name). `essential` returns the keys that the kernel needs
+ * in order to run.
  */
-// TODO: skip a requirement whose environment marker does not apply here
-const PY_ESSENTIAL = String.raw`def essential(found):
+const PY_ESSENTIAL = String.raw`def requirements_of(name):
+    try:
+        requirements = metadata.requires(name) or []
+    except Exception:
+        return []
+    try:
+        from packaging.requirements import Requirement
+    except Exception:
+        Requirement = None
+    keys = []
+    for requirement in requirements:
+        text, _, marker = requirement.partition(";")
+        match = re.match(r"\s*([A-Za-z0-9._-]+)", text)
+        if not match:
+            continue
+        if marker.strip():
+            try:
+                applies = Requirement(requirement).marker.evaluate({"extra": ""})
+            except Exception:
+                # Without packaging, only an extra's requirement is left out.
+                applies = not re.search(r"\bextra\s*==", marker)
+            if not applies:
+                continue
+        keys.append(normalise(match.group(1)))
+    return keys
+
+
+def essential(found):
     needed, queue = set(), ["ipykernel"]
     while queue:
         key = queue.pop()
         if key in needed or key not in found:
             continue
         needed.add(key)
-        try:
-            requirements = metadata.requires(found[key][0]) or []
-        except Exception:
-            continue
-        for requirement in requirements:
-            text, _, marker = requirement.partition(";")
-            name = re.match(r"\s*([A-Za-z0-9._-]+)", text)
-            # Only an extra's requirement is left out; other conditions are not checked.
-            if name and not re.search(r"\bextra\s*==", marker):
-                queue.append(normalise(name.group(1)))
+        queue.extend(requirements_of(found[key][0]))
     return needed
 `;
 
@@ -271,7 +301,6 @@ export interface IListReply {
  * It takes no input and leaves no names in the user's namespace.
  */
 export function listCode(): string {
-  // TODO: add each row's dependents, sorted and capped at MAX_REQUIRED_BY
   return String.raw`def _jupyterlab_list_packages():
     import importlib.metadata as metadata
     import json
@@ -283,10 +312,18 @@ ${indent(PY_SCAN)}
 ${indent(PY_ESSENTIAL)}
     found = installed()
     needed = essential(found)
-    rows = [
-        {"name": name, "version": version, **({"essential": True} if key in needed else {})}
-        for key, (name, version) in sorted(found.items())
-    ][:${MAX_PACKAGES}]
+    required_by = {}
+    for key, (name, _) in found.items():
+        for other in set(requirements_of(name)) - {key}:
+            required_by.setdefault(other, []).append(name)
+    rows = []
+    for key, (name, version) in sorted(found.items())[:${MAX_PACKAGES}]:
+        row = {"name": name, "version": version}
+        if key in needed:
+            row["essential"] = True
+        if key in required_by:
+            row["requiredBy"] = sorted(required_by[key])[:${MAX_REQUIRED_BY}]
+        rows.append(row)
     print(json.dumps({"venv": sys.prefix != sys.base_prefix, "packages": rows}))
 
 
@@ -620,19 +657,114 @@ export type IRemoveReply =
  * It leaves no names in the user's namespace.
  */
 export function removeCode(request: IRemoveRequest): string {
-  // TODO: check the name, the venv and that the package is installed
-  // TODO: always refuse what the kernel needs to run, and pip itself
-  // TODO: uninstall with pip, else uv, without a prompt
-  // TODO: fail unless the package is gone, and report if it was imported
-  throw new Error('Not implemented: removeCode');
+  return String.raw`def _jupyterlab_remove_package():
+    import importlib, json, os, re, shutil, subprocess, sys
+    import importlib.metadata as metadata
+
+    NAME = ${JSON.stringify(request.name)}
+    ${PY_REDIRECTS}
+
+${indent(PY_CLEAN)}
+
+${indent(PY_INSTALLER)}
+
+${indent(PY_SCAN)}
+
+${indent(PY_VERSIONS)}
+
+${indent(PY_ESSENTIAL)}
+
+    def reply(status, **fields):
+        print(json.dumps({"status": status, **fields}))
+
+    def failed(reason, details=""):
+        reply("failed", reason=reason[:120], details=details[-4000:])
+
+    def remove():
+        if len(NAME) > ${MAX_NAME} or not re.fullmatch(r"${NAME.source}", NAME, re.ASCII | re.IGNORECASE):
+            return reply("refused", code="name")
+        if sys.prefix == sys.base_prefix:
+            return reply("refused", code="notVenv")
+        wanted = normalise(NAME)
+        before = installed()
+        if wanted not in before:
+            return reply("refused", code="notInstalled")
+        # Read first: the metadata goes with the package, and essential() imports.
+        in_memory = loaded({wanted})
+        if wanted in essential(before):
+            return reply("refused", code="essential")
+        if wanted == "pip":
+            return reply("refused", code="installer")
+        env = installer_env()
+        command = uninstaller(env)
+        if command is None:
+            return failed("No pip or uv found in this environment")
+        code, output = run(command + [wanted], env)
+        importlib.invalidate_caches()
+        after = installed()
+        text = clean(output).strip()
+        if code != 0:
+            lines = [line for line in text.splitlines() if line.strip()]
+            return failed(failure_reason(lines), text)
+        # pip also ends well when it skips a package outside the venv.
+        if wanted in after:
+            return failed(
+                "%s %s is still installed, possibly outside this venv" % (NAME, after[wanted][1]),
+                text,
+            )
+        reply(
+            "removed",
+            version=before[wanted][1],
+            restart=True if in_memory is None else bool(in_memory),
+        )
+
+    try:
+        remove()
+    except Exception as error:
+        failed(clean(str(error)), clean(repr(error)))
+
+
+try:
+    _jupyterlab_remove_package()
+finally:
+    del _jupyterlab_remove_package
+`;
 }
 
 /**
  * Parse the output of `removeCode`, or `null` if it is not a valid reply.
  */
 export function parseRemove(stdout: string): IRemoveReply | null {
-  // TODO: type-check every field of each reply shape
-  throw new Error('Not implemented: parseRemove');
+  const value = lastJsonLine(stdout);
+  if (!isRecord(value)) {
+    return null;
+  }
+  switch (value.status) {
+    case 'removed': {
+      const { version, restart } = value;
+      return isText(version) && typeof restart === 'boolean'
+        ? { status: 'removed', version, restart }
+        : null;
+    }
+    case 'refused': {
+      const { code } = value;
+      return code === 'name' ||
+        code === 'notVenv' ||
+        code === 'notInstalled' ||
+        code === 'essential' ||
+        code === 'installer'
+        ? { status: 'refused', code }
+        : null;
+    }
+    case 'failed': {
+      const { reason, details } = value;
+      return typeof reason === 'string' && typeof details === 'string'
+        ? { status: 'failed', reason, details }
+        : null;
+    }
+    default:
+      return null;
+  }
 }
 
 /**
@@ -789,7 +921,6 @@ export function parseList(stdout: string): IListReply | null {
   if (typeof venv !== 'boolean' || !Array.isArray(packages)) {
     return null;
   }
-  // TODO: keep a valid `requiredBy` and reject a wrong one
   const parsed: IPackage[] = [];
   for (const entry of packages) {
     if (
@@ -798,14 +929,16 @@ export function parseList(stdout: string): IListReply | null {
       entry.name === '' ||
       typeof entry.version !== 'string' ||
       entry.version === '' ||
-      (entry.essential !== undefined && entry.essential !== true)
+      (entry.essential !== undefined && entry.essential !== true) ||
+      (entry.requiredBy !== undefined && !isNameList(entry.requiredBy))
     ) {
       return null;
     }
     parsed.push({
       name: entry.name,
       version: entry.version,
-      ...(entry.essential ? { essential: true as const } : {})
+      ...(entry.essential ? { essential: true as const } : {}),
+      ...(isNameList(entry.requiredBy) ? { requiredBy: entry.requiredBy } : {})
     });
   }
   return { venv, packages: parsed };
@@ -826,6 +959,15 @@ function lastJsonLine(stdout: string): unknown {
 
 function isText(value: unknown): value is string {
   return typeof value === 'string' && value !== '';
+}
+
+function isNameList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_REQUIRED_BY &&
+    value.every(isText)
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

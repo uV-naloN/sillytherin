@@ -32,9 +32,29 @@
 
 .jp-PackagesPanel-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 0 4px;
   padding: 2px 12px;
+}
+
+/* A full-width break, so the buttons always start their own line. */
+.jp-PackagesPanel-row::after {
+  content: '';
+  flex-basis: 100%;
+  order: 1;
+}
+
+.jp-PackagesPanel-row > button.jp-mod-styled {
+  order: 2;
+  padding: 0 4px;
+}
+
+.jp-PackagesPanel-kept {
+  order: 2;
+  flex-basis: 100%;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
 }
 
 .jp-PackagesPanel-version {
@@ -54,6 +74,7 @@
 
 .jp-PackagesPanel-name {
   flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }

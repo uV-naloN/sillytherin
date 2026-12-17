@@ -46,8 +46,12 @@ test.describe('Packages panel', () => {
     await expect(row.getByRole('button', { name: 'Version…' })).toBeVisible();
   });
 
-  test('should not offer to remove an essential package', async () => {
-    // The ipykernel row: Remove disabled, "Needed by the notebook" visible
-    throw new Error('TODO: not implemented');
+  test('should not offer to remove an essential package', async ({ page }) => {
+    await page.sidebar.openTab('jp-notebook-packages');
+    const row = page.locator(`${PANEL} li`).filter({
+      has: page.getByText('ipykernel', { exact: true })
+    });
+    await expect(row.getByRole('button', { name: 'Remove' })).toBeDisabled();
+    await expect(row.getByText('Needed by the notebook')).toBeVisible();
   });
 });

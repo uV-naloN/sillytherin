@@ -70,6 +70,25 @@ export async function confirmRemove(
   item: IPackage,
   trans: TranslationBundle
 ): Promise<boolean> {
-  // TODO: name the package and its dependents as text; false on cancel
-  throw new Error('Not implemented: confirmRemove');
+  const node = document.createElement('div');
+  node.appendChild(document.createElement('p')).textContent = trans.__(
+    'Remove %1 %2 from the venv of this notebook?',
+    item.name,
+    item.version
+  );
+  if (item.requiredBy) {
+    node.appendChild(document.createElement('p')).textContent = trans.__(
+      'These packages need it and may stop working: %1',
+      item.requiredBy.join(', ')
+    );
+  }
+  const result = await showDialog({
+    title: trans.__('Remove %1?', item.name),
+    body: new Widget({ node }),
+    buttons: [
+      Dialog.cancelButton(),
+      Dialog.warnButton({ label: trans.__('Remove') })
+    ]
+  });
+  return result.button.accept;
 }
