@@ -317,5 +317,40 @@ describe('PackagesPanel', () => {
         true
       ]);
     });
+
+    it('should remove a package after confirming', () => {
+      // Remove, accept · remove called with the name and kernel id
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should remove nothing when cancelled', () => {
+      // dismiss · remove not called
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should block an essential package and say why', () => {
+      // disabled; "Needed by the notebook"
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should block pip and say why', () => {
+      // disabled; "Needed to install packages"
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should disable Remove without a venv', () => {
+      // disabled; the reason lines still shown
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should disable Remove while busy', () => {
+      // disabled
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should keep the kernel of the click', () => {
+      // kernel changes while the dialog is open · remove receives the old id
+      throw new Error('TODO: not implemented');
+    });
   });
 });

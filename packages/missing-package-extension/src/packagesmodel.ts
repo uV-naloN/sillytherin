@@ -11,10 +11,16 @@ import { Signal } from '@lumino/signaling';
 import { addPackage } from './addpackage';
 import { changePackage } from './changepackage';
 import type { InstallEvents } from './events';
-import type { IChangeRequest, IListReply, IPackage } from './kernelcode';
+import type {
+  IChangeRequest,
+  IListReply,
+  IPackage,
+  IRemoveRequest
+} from './kernelcode';
 import { listCode, parseList } from './kernelcode';
 import { runSnippet } from './kernelrun';
 import type { IPackageSpec } from './packagespec';
+import { removePackage } from './removepackage';
 
 /**
  * What the packages panel shows.
@@ -109,6 +115,18 @@ export class PackagesModel extends VDomModel {
   change(request: IChangeRequest, kernelId: string): Promise<void> {
     return this._install(kernelId, (kernel, where) =>
       changePackage(kernel, request, where, this._trans)
+    );
+  }
+
+  /**
+   * Remove one package from the venv of the kernel `kernelId`; never rejects.
+   *
+   * Does nothing without a read venv list, while an install runs for this
+   * kernel, or when the notebook has another kernel now.
+   */
+  remove(request: IRemoveRequest, kernelId: string): Promise<void> {
+    return this._install(kernelId, (kernel, where) =>
+      removePackage(kernel, request, where, this._trans)
     );
   }
 

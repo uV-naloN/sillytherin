@@ -44,3 +44,25 @@ describe('#confirmEssential()', () => {
     }
   });
 });
+
+describe('#confirmRemove()', () => {
+  it('should name the package', () => {
+    // name in the dialog
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should name the packages that need it', () => {
+    // requiredBy · both names
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should return false when cancelled', () => {
+    // dismiss · false
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should draw names as text', () => {
+    // names with <img> · no img element
+    throw new Error('TODO: not implemented');
+  });
+});

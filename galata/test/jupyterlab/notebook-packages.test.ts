@@ -45,4 +45,9 @@ test.describe('Packages panel', () => {
     await expect(row.getByRole('button', { name: 'Update' })).toBeVisible();
     await expect(row.getByRole('button', { name: 'Version…' })).toBeVisible();
   });
+
+  test('should not offer to remove an essential package', async () => {
+    // The ipykernel row: Remove disabled, "Needed by the notebook" visible
+    throw new Error('TODO: not implemented');
+  });
 });

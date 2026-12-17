@@ -552,6 +552,31 @@ print("SAME" if ns == before else "CHANGED " + json.dumps(sorted(ns)))
     const rows = listPackages(makeVenv(), dists).reply?.packages ?? [];
     expect(rows.filter(row => 'essential' in row)).toEqual([]);
   });
+
+  it('should name the packages that require a package', () => {
+    // ipykernel and dummy-app require dummy-pkg · requiredBy lists both, sorted
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should follow a requirement whose marker applies', () => {
+    // marker python_version >= "3" · essential and named in requiredBy
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should skip a requirement for another platform', () => {
+    // marker sys_platform == "win32" · not essential, not named
+    throw new Error('TODO: not implemented');
+  });
+
+  it("should not name an extra's requirement", () => {
+    // marker extra == "test" · not named
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should leave out requiredBy when nothing needs it', () => {
+    // dummy-app has no requiredBy key
+    throw new Error('TODO: not implemented');
+  });
 });
 
 describe('#parseList()', () => {
@@ -602,6 +627,16 @@ describe('#parseList()', () => {
   it('should reject an essential that is not true', () => {
     const packages = [{ name: 'a', version: '1', essential: 'yes' }];
     expect(parseList(JSON.stringify({ ...reply, packages }))).toBeNull();
+  });
+
+  it('should keep requiredBy', () => {
+    // a row with requiredBy · kept
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should reject a wrong requiredBy', () => {
+    // string, empty, number inside, 21 names · null
+    throw new Error('TODO: not implemented');
   });
 });
 
@@ -1217,5 +1252,105 @@ describe('#parseChange()', () => {
     for (const [key, value] of Object.entries(wrong)) {
       expect(parse({ ...changed, [key]: value })).toBeNull();
     }
+  });
+});
+
+describe('#removeCode()', () => {
+  // Baseline: a venv with dummy-pkg 0.1.0; remove it.
+  it('should remove a package', () => {
+    // removed, 0.1.0 · not in the list
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should ask for a restart when the package is loaded', () => {
+    // import dummy_pkg first · restart true
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should remove with uv', () => {
+    // venv without pip, fake uv removes · argv is pip uninstall for dummy-pkg · removed
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should keep what only the removed package needed', () => {
+    // remove dummy-app · dummy-pkg still listed
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should not ask for a restart when nothing is loaded', () => {
+    // restart false
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should refuse a package that is not installed', () => {
+    // no-such-pkg · refused notInstalled, no installer
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should refuse outside a venv', () => {
+    // base Python · refused notVenv, no installer
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should report a missing installer', () => {
+    // no pip, no uv · failed, still listed
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should report an installer failure without secrets', () => {
+    // fake uv prints an index password and fails · failed, password absent, still listed
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should fail when the package is still installed', () => {
+    // fake uv exits 0 and removes nothing · failed, says still installed
+    throw new Error('TODO: not implemented');
+  });
+
+  it("should not touch the user's names", () => {
+    // sentinels, then exec · unchanged, no new names
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should refuse ipykernel and what it requires', () => {
+    // both names, also as IPyKernel · refused essential, no installer, still listed
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should refuse pip', () => {
+    // pip and PIP · refused installer, no installer run
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should not run code from the name', () => {
+    // name '"); open("x","w"); ("' · refused name, no file x
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should refuse an option or an address as a name', () => {
+    // --all, a wheel URL, a trailing newline · refused name, no installer
+    throw new Error('TODO: not implemented');
+  });
+});
+
+describe('#parseRemove()', () => {
+  it('should return each kind of reply', () => {
+    // removed, refused, failed · equal
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should reject empty output', () => {
+    // empty string · null
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should reject an unknown status or code', () => {
+    // status x, code x · null
+    throw new Error('TODO: not implemented');
+  });
+
+  it('should reject a removed reply with a wrong field', () => {
+    // each field wrong in turn · null
+    throw new Error('TODO: not implemented');
   });
 });

@@ -62,3 +62,14 @@ export async function confirmEssential(
   });
   return result.button.accept;
 }
+
+/**
+ * Confirm the removal of a package, naming the packages that need it.
+ */
+export async function confirmRemove(
+  item: IPackage,
+  trans: TranslationBundle
+): Promise<boolean> {
+  // TODO: name the package and its dependents as text; false on cancel
+  throw new Error('Not implemented: confirmRemove');
+}

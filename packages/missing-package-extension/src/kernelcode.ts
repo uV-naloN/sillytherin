@@ -127,6 +127,7 @@ def normalise(name):
  * Python that names the packages the kernel needs in order to run, given the
  * result of `installed()` (a dict keyed by normalised name): a set of those keys.
  */
+// TODO: skip a requirement whose environment marker does not apply here
 const PY_ESSENTIAL = String.raw`def essential(found):
     needed, queue = set(), ["ipykernel"]
     while queue:
@@ -250,6 +251,8 @@ export interface IPackage {
   version: string;
   /** Derived: the kernel needs it in order to run. Sent only when true. */
   essential?: true;
+  /** Derived: the installed packages that require this one. Omitted when none. */
+  requiredBy?: string[];
 }
 
 /**
@@ -268,6 +271,7 @@ export interface IListReply {
  * It takes no input and leaves no names in the user's namespace.
  */
 export function listCode(): string {
+  // TODO: add each row's dependents, sorted and capped at MAX_REQUIRED_BY
   return String.raw`def _jupyterlab_list_packages():
     import importlib.metadata as metadata
     import json
@@ -577,6 +581,61 @@ finally:
 }
 
 /**
+ * The most dependents that one list row names.
+ */
+export const MAX_REQUIRED_BY = 20;
+
+/**
+ * A package to remove.
+ */
+export interface IRemoveRequest {
+  /** The distribution's name, as its row shows it. */
+  name: string;
+}
+
+/**
+ * What the kernel reports after removing one package.
+ *
+ * `refused`: the kernel's own check failed, nothing ran. `failed`: the
+ * installer failed, or the package is still installed.
+ */
+export type IRemoveReply =
+  | {
+      status: 'removed';
+      /** The version that was removed. */
+      version: string;
+      /** The removed package is already imported. */
+      restart: boolean;
+    }
+  | {
+      status: 'refused';
+      code: 'name' | 'notVenv' | 'notInstalled' | 'essential' | 'installer';
+    }
+  | { status: 'failed'; reason: string; details: string };
+
+/**
+ * Python source that checks `request` again, removes one installed package from
+ * the kernel's venv, then prints one JSON line with the result.
+ *
+ * It leaves no names in the user's namespace.
+ */
+export function removeCode(request: IRemoveRequest): string {
+  // TODO: check the name, the venv and that the package is installed
+  // TODO: always refuse what the kernel needs to run, and pip itself
+  // TODO: uninstall with pip, else uv, without a prompt
+  // TODO: fail unless the package is gone, and report if it was imported
+  throw new Error('Not implemented: removeCode');
+}
+
+/**
+ * Parse the output of `removeCode`, or `null` if it is not a valid reply.
+ */
+export function parseRemove(stdout: string): IRemoveReply | null {
+  // TODO: type-check every field of each reply shape
+  throw new Error('Not implemented: parseRemove');
+}
+
+/**
  * Parse the output of `changeCode`, or `null` if it is not a valid reply.
  */
 export function parseChange(stdout: string): IChangeReply | null {
@@ -730,6 +789,7 @@ export function parseList(stdout: string): IListReply | null {
   if (typeof venv !== 'boolean' || !Array.isArray(packages)) {
     return null;
   }
+  // TODO: keep a valid `requiredBy` and reject a wrong one
   const parsed: IPackage[] = [];
   for (const entry of packages) {
     if (

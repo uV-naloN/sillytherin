@@ -567,4 +567,27 @@ describe('PackagesModel', () => {
       expect(installs(a) + installs(b)).toBe(0);
     });
   });
+
+  describe('#remove()', () => {
+    // Baseline: visible model, ready, venv.
+    it('should read the list again after a removal', () => {
+      // row gone; busy false
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should not remove while an add runs', () => {
+      // add then remove · one install request
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should not remove without a venv', () => {
+      // no remove request
+      throw new Error('TODO: not implemented');
+    });
+
+    it('should not remove from another kernel', () => {
+      // switch notebook, old id · no remove request
+      throw new Error('TODO: not implemented');
+    });
+  });
 });

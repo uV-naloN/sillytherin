@@ -107,6 +107,7 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
                 trans={trans}
                 onUpdate={() => void this._update(item)}
                 onVersion={() => void this._pickVersion(item)}
+                onRemove={() => void this._remove(item)}
               />
             ))}
           </ul>
@@ -157,6 +158,11 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
     );
   }
 
+  private async _remove(item: IPackage): Promise<void> {
+    // TODO: confirm, then remove from the kernel of the click
+    throw new Error('Not implemented: remove');
+  }
+
   private _trans: TranslationBundle;
 }
 
@@ -169,8 +175,11 @@ function PackageRow(props: {
   trans: TranslationBundle;
   onUpdate: () => void;
   onVersion: () => void;
+  onRemove: () => void;
 }): JSX.Element {
   const { item, disabled, trans } = props;
+  // TODO: add Remove, disabled with a visible reason for pip and for what the
+  // notebook needs, with or without a venv
   return (
     <li className="jp-PackagesPanel-row">
       <span className="jp-PackagesPanel-name">{item.name}</span>
