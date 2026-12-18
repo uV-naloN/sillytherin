@@ -5,6 +5,7 @@ import type { ITranslator, TranslationBundle } from '@jupyterlab/translation';
 import { nullTranslator } from '@jupyterlab/translation';
 import { VDomRenderer } from '@jupyterlab/ui-components';
 import * as React from 'react';
+import type { DetailsState } from './pypidetails';
 import type { PyPIModel } from './pypimodel';
 
 /** How close to the end of the list, in pixels, the next page is loaded. */
@@ -18,6 +19,7 @@ export class PyPIBrowser extends VDomRenderer<PyPIModel> {
     super(model);
     this._trans = (translator ?? nullTranslator).load('jupyterlab');
     this.addClass('jp-PyPIBrowser');
+    model.details.changed.connect(this.update, this);
   }
 
   protected render(): JSX.Element {
@@ -36,7 +38,11 @@ export class PyPIBrowser extends VDomRenderer<PyPIModel> {
           {trans.__('Browse PyPI')}
         </button>
         {this._expanded ? (
-          <NameList names={model.names} onEnd={() => void model.loadMore()}>
+          <NameList
+            model={model}
+            trans={trans}
+            onEnd={() => void model.loadMore()}
+          >
             {model.loading ? (
               <div className="jp-PackagesPanel-message" role="status">
                 {trans.__('Loading packages from PyPI…')}
@@ -76,12 +82,40 @@ export class PyPIBrowser extends VDomRenderer<PyPIModel> {
  * The scrolling names, which asks for more near its end.
  */
 function NameList(props: {
-  names: readonly string[];
+  model: PyPIModel;
+  trans: TranslationBundle;
   onEnd: () => void;
   children: React.ReactNode;
 }): JSX.Element {
-  const { names, onEnd } = props;
+  const { model, trans, onEnd } = props;
+  const names = model.names;
   const list = React.useRef<HTMLDivElement>(null);
+  const observer = React.useMemo(() => {
+    const onScreen = new Set<string>();
+    const watcher = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        const name = target instanceof HTMLElement ? target.dataset.name : '';
+        if (!name) {
+          continue;
+        }
+        if (isIntersecting) {
+          onScreen.add(name);
+          model.details.show(name);
+        } else {
+          onScreen.delete(name);
+          model.details.hide(name);
+        }
+      }
+    });
+    return { watcher, onScreen };
+  }, [model]);
+  React.useEffect(
+    () => () => {
+      observer.watcher.disconnect();
+      observer.onScreen.forEach(name => model.details.hide(name));
+    },
+    [observer]
+  );
   React.useEffect(() => {
     const node = list.current;
     // Names that do not fill the area never cause a scroll event.
@@ -107,12 +141,50 @@ function NameList(props: {
     >
       <ul className="jp-PackagesPanel-list">
         {names.map(name => (
-          <li key={name} className="jp-PyPIBrowser-name">
-            {name}
+          <li
+            key={name}
+            className="jp-PyPIBrowser-name"
+            data-name={name}
+            ref={node => {
+              if (node) {
+                observer.watcher.observe(node);
+              }
+            }}
+          >
+            <span className="jp-PyPIBrowser-title">{name}</span>
+            <Details state={model.details.get(name)} trans={trans} />
           </li>
         ))}
       </ul>
       {props.children}
     </div>
+  );
+}
+
+/**
+ * The version and one-line description of a row, as text.
+ */
+function Details(props: {
+  state: DetailsState;
+  trans: TranslationBundle;
+}): JSX.Element | null {
+  const { state, trans } = props;
+  if (state === 'unavailable') {
+    return (
+      <span className="jp-PyPIBrowser-unavailable">
+        {trans.__('Details unavailable')}
+      </span>
+    );
+  }
+  if (state === undefined || state === 'loading') {
+    return null;
+  }
+  return (
+    <>
+      <span className="jp-PyPIBrowser-version">{state.version}</span>
+      {state.summary === null ? null : (
+        <span className="jp-PyPIBrowser-description">{state.summary}</span>
+      )}
+    </>
   );
 }

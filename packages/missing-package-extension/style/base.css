@@ -36,10 +36,32 @@
 }
 
 .jp-PyPIBrowser-name {
+  display: flex;
+  gap: 8px;
   overflow: hidden;
   padding: 2px 12px;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.jp-PyPIBrowser-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-PyPIBrowser-version,
+.jp-PyPIBrowser-unavailable {
+  flex: 0 0 auto;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-PyPIBrowser-description {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--jp-ui-font-color2);
+  text-overflow: ellipsis;
 }
 
 .jp-PackagesPanel {

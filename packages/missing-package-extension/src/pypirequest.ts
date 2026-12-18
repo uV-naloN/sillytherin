@@ -48,3 +48,49 @@ function isNamesPage(value: unknown): value is INamesPage {
     (next === null || typeof next === 'string')
   );
 }
+
+/**
+ * The latest version and one-line description of a PyPI package.
+ */
+export interface IPackageDetails {
+  name: string;
+  version: string;
+  /** One line of text, or `null` when the package has no description. */
+  summary: string | null;
+}
+
+/** Reads the details of the package `name`. */
+export type FetchDetails = (name: string) => Promise<IPackageDetails>;
+
+/**
+ * Ask Jupyter Server for the details of one package.
+ */
+export async function fetchDetails(
+  name: string,
+  settings: ServerConnection.ISettings = ServerConnection.makeSettings()
+): Promise<IPackageDetails> {
+  const url =
+    URLExt.join(settings.baseUrl, 'lab/api/pypi/details') +
+    URLExt.objectToQueryString({ name });
+  const response = await ServerConnection.makeRequest(url, {}, settings);
+  if (!response.ok) {
+    throw new ServerConnection.ResponseError(response);
+  }
+  const body: unknown = await response.json();
+  if (!isPackageDetails(body)) {
+    throw new Error('Malformed PyPI package details');
+  }
+  return body;
+}
+
+function isPackageDetails(value: unknown): value is IPackageDetails {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { name, version, summary } = value as Record<string, unknown>;
+  return (
+    typeof name === 'string' &&
+    typeof version === 'string' &&
+    (summary === null || typeof summary === 'string')
+  );
+}
