@@ -7,6 +7,7 @@ import json
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qsl
 
 import pytest
 from jupyter_server.auth.authorizer import Authorizer
@@ -26,6 +27,7 @@ from jupyterlab.handlers.extension_manager_handler import (
     extensions_handler_path,
 )
 from jupyterlab.handlers.plugin_manager_handler import PluginHandler, plugins_handler_path
+from jupyterlab.handlers.pypi_details_handler import PyPIDetailsHandler, pypi_details_handler_path
 from jupyterlab.handlers.pypi_names_handler import PyPINamesHandler, pypi_names_handler_path
 
 
@@ -77,6 +79,9 @@ def managers():
         ),
         update=SimpleNamespace(check=AsyncMock(return_value=None)),
         pypi=SimpleNamespace(page=AsyncMock(return_value=([], None))),
+        pypi_details=SimpleNamespace(
+            get=AsyncMock(return_value={"name": "numpy", "version": "1.0", "summary": None})
+        ),
     )
 
 
@@ -99,6 +104,7 @@ def labapp(jp_serverapp, make_labserver_extension_app, managers, monkeypatch):
                 {"update_checker": managers.update.check},
             ),
             (pypi_names_handler_path, PyPINamesHandler, {"index": managers.pypi}),
+            (pypi_details_handler_path, PyPIDetailsHandler, {"cache": managers.pypi_details}),
         ]
     )
     app.initialize()
@@ -138,12 +144,15 @@ REQUESTS = [
     ("GET", news_handler_path, None, {"read"}, ANNOUNCEMENTS),
     ("GET", check_update_handler_path, None, {"read"}, ANNOUNCEMENTS),
     ("GET", pypi_names_handler_path, None, {"read"}, PYPI),
+    ("GET", f"{pypi_details_handler_path}?name=numpy", None, {"read"}, PYPI),
 ]
 
 
 def fetch(jp_fetch, method, path, body):
+    path, _, query = path.partition("?")
     return jp_fetch(
         *path.strip("/").split("/"),
+        params=dict(parse_qsl(query)),
         method=method,
         body=None if body is None else json.dumps(body),
     )

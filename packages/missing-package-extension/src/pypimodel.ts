@@ -2,16 +2,33 @@
 // Distributed under the terms of the Modified BSD License.
 
 import { VDomModel } from '@jupyterlab/ui-components';
-import type { FetchNamesPage } from './pypirequest';
-import { fetchNamesPage } from './pypirequest';
+import { PyPIDetails } from './pypidetails';
+import type { FetchDetails, FetchNamesPage } from './pypirequest';
+import { fetchDetails, fetchNamesPage } from './pypirequest';
 
 /**
  * The PyPI names loaded so far. Independent of the current notebook.
  */
 export class PyPIModel extends VDomModel {
-  constructor(fetchPage: FetchNamesPage = fetchNamesPage) {
+  constructor(
+    fetchPage: FetchNamesPage = fetchNamesPage,
+    fetchOne: FetchDetails = fetchDetails
+  ) {
     super();
     this._fetchPage = fetchPage;
+    this._details = new PyPIDetails(fetchOne);
+  }
+
+  /** The version and description of the rows on screen. */
+  get details(): PyPIDetails {
+    return this._details;
+  }
+
+  dispose(): void {
+    if (!this.isDisposed) {
+      this._details.dispose();
+    }
+    super.dispose();
   }
 
   get names(): readonly string[] {
@@ -72,6 +89,7 @@ export class PyPIModel extends VDomModel {
   }
 
   private _fetchPage: FetchNamesPage;
+  private _details: PyPIDetails;
   private _names: string[] = [];
   /** The cursor of the next page; `undefined` before the first one. */
   private _next: string | null | undefined;

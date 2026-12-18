@@ -25,3 +25,5 @@ Each row of a venv notebook has **Update**, for the newest compatible version, a
 **Remove** uninstalls a package after a confirmation that names the installed packages that need it. It is disabled for `pip` and for a package that the notebook needs in order to run, and the kernel refuses those too. Packages that only the removed one needed stay installed. `%pip uninstall` in a cell is not affected.
 
 The **Browse PyPI** section lists the package names on pypi.org, A to Z, a page at a time. Jupyter Server downloads the list on first use and keeps it, so it can be up to a day old. Installs use the notebook venv's own configured index, so with a private index the two can differ.
+
+A row on screen also shows the package's latest version and a one-line description. They are read from `https://pypi.org/pypi/<name>/json` through Jupyter Server, one package at a time, only for rows that stay on screen for a moment, and kept for an hour. If one cannot be read, that row says "Details unavailable".

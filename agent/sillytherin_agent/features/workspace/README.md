@@ -2,11 +2,11 @@
 
 The folder the user works in, as the assistant sees it: the folder JupyterLab is opened on (`--workspace-dir`), or the project's own `files/` folder without it. Read-only: nothing here writes to disk.
 
-| Folder or file              | Holds                                                                                    |
-| --------------------------- | ---------------------------------------------------------------------------------------- |
-| `models.py`, `constants.py` | the root, one listed entry, one listing; caps and labels                                 |
-| `rules.py`                  | pure rules: which paths stay inside, name filter, text sniff, file type, the JSON and line |
+| Folder or file              | Holds                                                                                                                                                                                                                                                                                               |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `models.py`, `constants.py` | the root, one listed entry, one listing; caps and labels                                                                                                                                                                                                                                            |
+| `rules.py`                  | pure rules: which paths stay inside, name filter, text sniff, file type, the JSON and line                                                                                                                                                                                                          |
 | `service.py`                | `WorkspaceFiles`: finds the root, lists one folder, reads one file, or a chosen line range of it (lines come back numbered; the count toward the start line stops at `scan_max_bytes`), cut from its start over `read_max_bytes` (both in `config.toml` `[workspace]`); the only file-system access |
-| `tools/`                    | the `workspace_list` and `workspace_read` LLM tools                                      |
+| `tools/`                    | the `workspace_list` and `workspace_read` LLM tools                                                                                                                                                                                                                                                 |
 
 **Uses:** projects. **Tests:** `tests/features/workspace/`.

@@ -65,6 +65,11 @@ from .handlers.build_handler import Builder, BuildHandler, build_path
 from .handlers.error_handler import ErrorHandler
 from .handlers.extension_manager_handler import ExtensionHandler, extensions_handler_path
 from .handlers.plugin_manager_handler import PluginHandler, plugins_handler_path
+from .handlers.pypi_details_handler import (
+    PyPIDetailsCache,
+    PyPIDetailsHandler,
+    pypi_details_handler_path,
+)
 from .handlers.pypi_names_handler import (
     PyPINameIndex,
     PyPINamesHandler,
@@ -847,6 +852,9 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         build_handler = (build_path, BuildHandler, {"builder": builder})
         handlers.append(build_handler)
         handlers.append((pypi_names_handler_path, PyPINamesHandler, {"index": PyPINameIndex()}))
+        handlers.append(
+            (pypi_details_handler_path, PyPIDetailsHandler, {"cache": PyPIDetailsCache()})
+        )
 
         errored = False
 
