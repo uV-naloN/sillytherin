@@ -23,3 +23,5 @@ In a venv notebook, a package can be added by name, with an optional exact versi
 Each row of a venv notebook has **Update**, for the newest compatible version, and **Version…**, for one exact version. A package that the notebook needs in order to run is changed only after a warning is accepted. The result says which other packages moved, whether the notebook must be restarted, and whether another package's requirement is no longer met.
 
 **Remove** uninstalls a package after a confirmation that names the installed packages that need it. It is disabled for `pip` and for a package that the notebook needs in order to run, and the kernel refuses those too. Packages that only the removed one needed stay installed. `%pip uninstall` in a cell is not affected.
+
+The **Browse PyPI** section lists the package names on pypi.org, A to Z, a page at a time. Jupyter Server downloads the list on first use and keeps it, so it can be up to a day old. Installs use the notebook venv's own configured index, so with a private index the two can differ.

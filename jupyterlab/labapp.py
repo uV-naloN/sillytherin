@@ -65,6 +65,11 @@ from .handlers.build_handler import Builder, BuildHandler, build_path
 from .handlers.error_handler import ErrorHandler
 from .handlers.extension_manager_handler import ExtensionHandler, extensions_handler_path
 from .handlers.plugin_manager_handler import PluginHandler, plugins_handler_path
+from .handlers.pypi_names_handler import (
+    PyPINameIndex,
+    PyPINamesHandler,
+    pypi_names_handler_path,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -841,6 +846,7 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         builder = Builder(self.core_mode, app_options=app_options)
         build_handler = (build_path, BuildHandler, {"builder": builder})
         handlers.append(build_handler)
+        handlers.append((pypi_names_handler_path, PyPINamesHandler, {"index": PyPINameIndex()}))
 
         errored = False
 

@@ -12,6 +12,9 @@
       "path": "../cells"
     },
     {
+      "path": "../coreutils"
+    },
+    {
       "path": "../notebook"
     },
     {

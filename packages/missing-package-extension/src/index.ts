@@ -198,9 +198,16 @@ const panelPlugin: JupyterFrontEndPlugin<void> = {
   ) => {
     const trans = translator.load('jupyterlab');
     const panel = new DeferredPanel(async host => {
-      const [{ PackagesModel }, { PackagesPanel }] = await Promise.all([
+      const [
+        { PackagesModel },
+        { PackagesPanel },
+        { PyPIModel },
+        { PyPIBrowser }
+      ] = await Promise.all([
         import('./packagesmodel'),
-        import('./packagespanel')
+        import('./packagespanel'),
+        import('./pypimodel'),
+        import('./pypibrowser')
       ]);
       const model = new PackagesModel({
         tracker,
@@ -208,6 +215,7 @@ const panelPlugin: JupyterFrontEndPlugin<void> = {
         trans
       });
       host.addWidget(new PackagesPanel(model, translator));
+      host.addWidget(new PyPIBrowser(new PyPIModel(), translator));
       // The content was added to a panel that may already be on screen.
       model.setVisible(host.isVisible);
     });
