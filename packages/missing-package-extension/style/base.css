@@ -13,6 +13,35 @@
   min-height: 0;
 }
 
+.jp-PackagesPanelHost > .jp-PyPIBrowser {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.jp-PackagesPanelHost > .jp-PyPIBrowser.jp-mod-expanded {
+  flex: 1 1 0;
+}
+
+.jp-PyPIBrowser-toggle {
+  align-self: flex-start;
+  margin: 8px 12px;
+}
+
+.jp-PyPIBrowser-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.jp-PyPIBrowser-name {
+  overflow: hidden;
+  padding: 2px 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .jp-PackagesPanel {
   display: flex;
   flex-direction: column;

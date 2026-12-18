@@ -26,6 +26,7 @@ from jupyterlab.handlers.extension_manager_handler import (
     extensions_handler_path,
 )
 from jupyterlab.handlers.plugin_manager_handler import PluginHandler, plugins_handler_path
+from jupyterlab.handlers.pypi_names_handler import PyPINamesHandler, pypi_names_handler_path
 
 
 class RecordingAuthorizer(Authorizer):
@@ -75,6 +76,7 @@ def managers():
             ),
         ),
         update=SimpleNamespace(check=AsyncMock(return_value=None)),
+        pypi=SimpleNamespace(page=AsyncMock(return_value=([], None))),
     )
 
 
@@ -96,6 +98,7 @@ def labapp(jp_serverapp, make_labserver_extension_app, managers, monkeypatch):
                 CheckForUpdateHandler,
                 {"update_checker": managers.update.check},
             ),
+            (pypi_names_handler_path, PyPINamesHandler, {"index": managers.pypi}),
         ]
     )
     app.initialize()
@@ -117,6 +120,7 @@ EXTENSIONS = "jupyterlab:extensions"
 PLUGINS = "jupyterlab:plugins"
 BUILD = "jupyterlab:build"
 ANNOUNCEMENTS = "jupyterlab:announcements"
+PYPI = "jupyterlab:pypi"
 
 # Method, path, body, and the actions checked on the resource
 REQUESTS = [
@@ -133,6 +137,7 @@ REQUESTS = [
     ("DELETE", build_path, None, {"write"}, BUILD),
     ("GET", news_handler_path, None, {"read"}, ANNOUNCEMENTS),
     ("GET", check_update_handler_path, None, {"read"}, ANNOUNCEMENTS),
+    ("GET", pypi_names_handler_path, None, {"read"}, PYPI),
 ]
 
 

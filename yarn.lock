@@ -3510,6 +3510,7 @@ __metadata:
     "@jupyterlab/application": ^4.7.0-rc.1
     "@jupyterlab/apputils": ^4.8.0-rc.1
     "@jupyterlab/cells": ^4.7.0-rc.1
+    "@jupyterlab/coreutils": ^6.7.0-rc.1
     "@jupyterlab/notebook": ^4.7.0-rc.1
     "@jupyterlab/services": ^7.7.0-rc.1
     "@jupyterlab/testing": ^4.7.0-rc.1
