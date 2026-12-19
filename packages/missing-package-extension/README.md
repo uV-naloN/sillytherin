@@ -27,3 +27,5 @@ Each row of a venv notebook has **Update**, for the newest compatible version, a
 The **Browse PyPI** section lists the package names on pypi.org, A to Z, a page at a time. Jupyter Server downloads the list on first use and keeps it, so it can be up to a day old. Installs use the notebook venv's own configured index, so with a private index the two can differ.
 
 A row on screen also shows the package's latest version and a one-line description. They are read from `https://pypi.org/pypi/<name>/json` through Jupyter Server, one package at a time, only for rows that stay on screen for a moment, and kept for an hour. If one cannot be read, that row says "Details unavailable".
+
+Type in the search box under **Browse PyPI** to find packages by name. The text is matched against the names only, ignoring capitals and treating `-`, `_`, `.` and spaces alike. The exact name comes first, then names that start with the text, then names that contain it, each A to Z. Jupyter Server searches the name list it already keeps and sends one page at a time. The search starts when typing stops, and clearing the box brings back the A to Z list.
