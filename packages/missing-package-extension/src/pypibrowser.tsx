@@ -7,6 +7,7 @@ import { VDomRenderer } from '@jupyterlab/ui-components';
 import * as React from 'react';
 import type { DetailsState } from './pypidetails';
 import type { PyPIModel } from './pypimodel';
+import { MAX_QUERY_LENGTH } from './pypirequest';
 
 /** How close to the end of the list, in pixels, the next page is loaded. */
 const END_DISTANCE = 200;
@@ -38,28 +39,36 @@ export class PyPIBrowser extends VDomRenderer<PyPIModel> {
           {trans.__('Browse PyPI')}
         </button>
         {this._expanded ? (
-          <NameList
-            model={model}
-            trans={trans}
-            onEnd={() => void model.loadMore()}
-          >
-            {model.loading ? (
-              <div className="jp-PackagesPanel-message" role="status">
-                {trans.__('Loading packages from PyPI…')}
-              </div>
-            ) : null}
-            {model.failed ? (
-              <div className="jp-PackagesPanel-message" role="alert">
-                {trans.__('PyPI cannot be reached.')}{' '}
-                <button
-                  className="jp-mod-styled jp-PyPIBrowser-retry"
-                  onClick={() => void model.retry()}
-                >
-                  {trans.__('Try again')}
-                </button>
-              </div>
-            ) : null}
-          </NameList>
+          <>
+            <SearchBox model={model} trans={trans} />
+            <NameList
+              model={model}
+              trans={trans}
+              onEnd={() => void model.loadMore()}
+            >
+              {model.empty ? (
+                <div className="jp-PackagesPanel-message" role="status">
+                  {trans.__('No packages found')}
+                </div>
+              ) : null}
+              {model.loading ? (
+                <div className="jp-PackagesPanel-message" role="status">
+                  {trans.__('Loading packages from PyPI…')}
+                </div>
+              ) : null}
+              {model.failed ? (
+                <div className="jp-PackagesPanel-message" role="alert">
+                  {trans.__('PyPI cannot be reached.')}{' '}
+                  <button
+                    className="jp-mod-styled jp-PyPIBrowser-retry"
+                    onClick={() => void model.retry()}
+                  >
+                    {trans.__('Try again')}
+                  </button>
+                </div>
+              ) : null}
+            </NameList>
+          </>
         ) : null}
       </>
     );
@@ -76,6 +85,31 @@ export class PyPIBrowser extends VDomRenderer<PyPIModel> {
 
   private _trans: TranslationBundle;
   private _expanded = false;
+}
+
+/**
+ * The box that searches the names; the search starts when typing stops.
+ */
+export function SearchBox(props: {
+  model: PyPIModel;
+  trans: TranslationBundle;
+}): JSX.Element {
+  const { model, trans } = props;
+  const [text, setText] = React.useState(model.query);
+  return (
+    <input
+      type="search"
+      className="jp-PyPIBrowser-search"
+      aria-label={trans.__('Search PyPI by name')}
+      placeholder={trans.__('Search PyPI by name')}
+      maxLength={MAX_QUERY_LENGTH}
+      value={text}
+      onChange={event => {
+        setText(event.target.value);
+        model.search(event.target.value);
+      }}
+    />
+  );
 }
 
 /**
@@ -116,6 +150,22 @@ function NameList(props: {
     },
     [observer]
   );
+  React.useEffect(() => {
+    // A new search starts at the top.
+    if (list.current) {
+      list.current.scrollTop = 0;
+    }
+  }, [model.query]);
+  React.useEffect(() => {
+    // Rows of an older list are gone, and so is the wait to read their details.
+    const listed = new Set(names);
+    observer.onScreen.forEach(name => {
+      if (!listed.has(name)) {
+        observer.onScreen.delete(name);
+        model.details.hide(name);
+      }
+    });
+  }, [names]);
   React.useEffect(() => {
     const node = list.current;
     // Names that do not fill the area never cause a scroll event.

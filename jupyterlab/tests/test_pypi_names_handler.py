@@ -13,9 +13,11 @@ from tornado.httpclient import HTTPClientError
 from jupyterlab.handlers.pypi_names_handler import (
     PyPINameIndex,
     PyPINamesHandler,
+    PyPISearchHandler,
     PyPIUnreachableError,
     fetch_pypi_names,
     pypi_names_handler_path,
+    pypi_search_handler_path,
 )
 
 NAMES = ["gamma", "Alpha", "delta_x", "beta", "Delta.a"]
@@ -250,9 +252,9 @@ def fetch():
 def labapp(jp_serverapp, make_labserver_extension_app, fetch):
     app = make_labserver_extension_app()
     app._link_jupyter_server_extension(jp_serverapp)
-    app.handlers.append(
-        (pypi_names_handler_path, PyPINamesHandler, {"index": PyPINameIndex(fetch)})
-    )
+    index = PyPINameIndex(fetch)
+    app.handlers.append((pypi_names_handler_path, PyPINamesHandler, {"index": index}))
+    app.handlers.append((pypi_search_handler_path, PyPISearchHandler, {"index": index}))
     app.initialize()
     return app
 
@@ -317,3 +319,201 @@ async def test_requires_sign_in(labapp, jp_fetch, fetch):
     assert e.value.code == 403
     assert b'"names"' not in e.value.response.body
     assert fetch.calls == 0
+
+
+# Search
+
+NAMES_S = [
+    "aa-pandas",
+    "pandas-ta",
+    "Pandas",
+    "Pandas_Extra",
+    "xpandasx",
+    "numpy",
+    "scikit-learn",
+    "pandora",
+]
+RANKED = ["Pandas", "Pandas_Extra", "pandas-ta", "aa-pandas", "xpandasx"]
+
+
+async def search_names(query, after=None, limit=100):
+    index, fetch, _ = make_index(NAMES_S)
+    return await index.search(query, after, limit), fetch
+
+
+async def get_search(jp_fetch, headers=None, **query):
+    response = await jp_fetch("lab", "api", "pypi", "search", params=query, headers=headers or {})
+    return json.loads(response.body)
+
+
+async def assert_search_refused(jp_fetch, fetch, code, **query):
+    with pytest.raises(HTTPClientError) as e:
+        await get_search(jp_fetch, **query)
+    assert e.value.code == code
+    assert fetch.calls == 0
+
+
+# Search ranking
+
+
+async def test_search_ranks_exact_start_contain():
+    assert (await search_names("pandas"))[0] == (RANKED, None)
+
+
+async def test_search_ignores_case_and_separators():
+    assert (await search_names("Scikit_Learn"))[0][0] == ["scikit-learn"]
+
+
+async def test_search_ignores_capitals_in_query():
+    assert (await search_names("PANDAS"))[0] == (RANKED, None)
+
+
+async def test_search_matches_inside_a_name():
+    expected = ["aa-pandas", "Pandas", "Pandas_Extra", "pandas-ta", "xpandasx"]
+    assert (await search_names("andas"))[0][0] == expected
+
+
+async def test_search_trailing_separator():
+    assert (await search_names("pandas-"))[0][0] == ["Pandas_Extra", "pandas-ta"]
+
+
+async def test_search_space_counts_as_dash():
+    assert (await search_names("scikit  learn"))[0][0] == ["scikit-learn"]
+
+
+async def test_search_no_match():
+    assert (await search_names("zzz"))[0] == ([], None)
+
+
+async def test_search_reads_names_only():
+    result, fetch = await search_names("regression")
+    assert result[0] == []
+    assert fetch.calls == 1
+
+
+# Search paging
+
+
+async def test_search_pages_cover_every_match_once():
+    index, _, _ = make_index(NAMES_S)
+    joined, cursor = [], None
+    while True:
+        page, cursor = await index.search("pandas", cursor, 2)
+        assert len(page) <= 2
+        joined += page
+        if cursor is None:
+            break
+    assert joined == RANKED
+
+
+async def test_search_cursor_names_group_and_key():
+    index, _, _ = make_index(NAMES_S)
+    first, cursor = await index.search("pandas", None, 2)
+    assert (first, cursor) == (RANKED[:2], "1:pandas-extra")
+    assert (await index.search("pandas", cursor, 2))[1] == "2:aa-pandas"
+
+
+async def test_search_exact_last_page_ends():
+    index, _, _ = make_index(NAMES_S)
+    assert (await index.search("pandas", None, 5))[1] is None
+    _page, cursor = await index.search("pandas", None, 4)
+    assert cursor == "2:aa-pandas"
+    assert (await index.search("pandas", cursor, 4))[0] == ["xpandasx"]
+
+
+async def test_search_cursor_survives_a_refresh():
+    index, _, clock = make_index(NAMES_S, [*NAMES_S, "pandas-zz"])
+    first, cursor = await index.search("pandas", None, 2)
+    clock.advance(86401)
+    await index.search("pandas", None, 2)
+    await settle(index)
+    second = (await index.search("pandas", cursor, 2))[0]
+    assert not set(first) & set(second)
+    assert "pandas-zz" in second
+
+
+async def test_search_cursor_past_the_end():
+    assert (await search_names("pandas", "2:zzzz"))[0] == ([], None)
+
+
+@pytest.mark.parametrize("after", ["", "x", "3:a", "1", "1:"])
+async def test_search_rejects_bad_cursor(after):
+    index, _, _ = make_index(NAMES_S)
+    with pytest.raises(ValueError, match="cursor"):
+        await index.search("pandas", after, 2)
+
+
+# Search endpoint
+
+
+@pytest.fixture
+def named(fetch):
+    fetch.results = [NAMES_S]
+    return fetch
+
+
+async def test_search_returns_a_page(labapp, jp_fetch, named):
+    body = await get_search(jp_fetch, query="pandas", limit="2")
+    assert body == {"names": RANKED[:2], "next": "1:pandas-extra"}
+
+
+async def test_search_trims_the_query(labapp, jp_fetch, named):
+    body = await get_search(jp_fetch, query=" pandas ", limit="2")
+    assert body == {"names": RANKED[:2], "next": "1:pandas-extra"}
+
+
+async def test_search_limit_is_capped(labapp, jp_fetch):
+    body = await get_search(jp_fetch, query="package", limit="9999")
+    assert len(body["names"]) == 500
+    assert body["next"] is not None
+
+
+async def test_search_longest_query_is_allowed(labapp, jp_fetch, named):
+    assert (await get_search(jp_fetch, query="a" * 255))["names"] == []
+
+
+async def test_search_space_counts_as_dash_over_http(labapp, jp_fetch, named):
+    assert (await get_search(jp_fetch, query="pandas extra"))["names"] == ["Pandas_Extra"]
+
+
+async def test_search_needs_a_query(labapp, jp_fetch, fetch):
+    await assert_search_refused(jp_fetch, fetch, 400)
+
+
+async def test_search_rejects_blank_query(labapp, jp_fetch, fetch):
+    await assert_search_refused(jp_fetch, fetch, 400, query="   ")
+
+
+async def test_search_rejects_long_query(labapp, jp_fetch, fetch):
+    await assert_search_refused(jp_fetch, fetch, 400, query="a" * 256)
+
+
+@pytest.mark.parametrize("after", ["x", "3:a", "1"])
+async def test_search_rejects_bad_cursor_over_http(labapp, jp_fetch, fetch, after):
+    await assert_search_refused(jp_fetch, fetch, 400, query="pandas", after=after)
+
+
+async def test_search_rejects_long_cursor(labapp, jp_fetch, fetch):
+    await assert_search_refused(jp_fetch, fetch, 400, query="pandas", after="1:" + "a" * 1000)
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "abc"])
+async def test_search_rejects_bad_limit(labapp, jp_fetch, fetch, limit):
+    await assert_search_refused(jp_fetch, fetch, 400, query="pandas", limit=limit)
+
+
+async def test_search_unreachable(labapp, jp_fetch, fetch):
+    fetch.results = [OSError("secret-host")]
+    with pytest.raises(HTTPClientError) as e:
+        await get_search(jp_fetch, query="pandas")
+    assert e.value.code == 503
+    body = e.value.response.body.decode()
+    assert json.loads(body)["message"] == "PyPI cannot be reached"
+    assert "secret-host" not in body
+    assert "pandas" not in body
+
+
+@pytest.mark.parametrize("query", [".*", "(", "[a-", "https://evil.test/x", "../etc", "%00"])
+async def test_search_treats_text_as_text(labapp, jp_fetch, named, query):
+    assert (await get_search(jp_fetch, query=query))["names"] == []
+    assert named.calls == 1

@@ -49,6 +49,37 @@ function isNamesPage(value: unknown): value is INamesPage {
   );
 }
 
+/** The longest search text, in characters. */
+export const MAX_QUERY_LENGTH = 255;
+
+/** Reads the page of names matching `query` after the cursor `after`, or the first one for `null`. */
+export type FetchSearchPage = (
+  query: string,
+  after: string | null
+) => Promise<INamesPage>;
+
+/**
+ * Ask Jupyter Server for one page of the names that match a text.
+ */
+export async function fetchSearchPage(
+  query: string,
+  after: string | null,
+  settings: ServerConnection.ISettings = ServerConnection.makeSettings()
+): Promise<INamesPage> {
+  const url =
+    URLExt.join(settings.baseUrl, 'lab/api/pypi/search') +
+    URLExt.objectToQueryString(after === null ? { query } : { query, after });
+  const response = await ServerConnection.makeRequest(url, {}, settings);
+  if (!response.ok) {
+    throw new ServerConnection.ResponseError(response);
+  }
+  const body: unknown = await response.json();
+  if (!isNamesPage(body)) {
+    throw new Error('Malformed page of PyPI names');
+  }
+  return body;
+}
+
 /**
  * The latest version and one-line description of a PyPI package.
  */

@@ -73,7 +73,9 @@ from .handlers.pypi_details_handler import (
 from .handlers.pypi_names_handler import (
     PyPINameIndex,
     PyPINamesHandler,
+    PyPISearchHandler,
     pypi_names_handler_path,
+    pypi_search_handler_path,
 )
 
 if TYPE_CHECKING:
@@ -851,7 +853,9 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         builder = Builder(self.core_mode, app_options=app_options)
         build_handler = (build_path, BuildHandler, {"builder": builder})
         handlers.append(build_handler)
-        handlers.append((pypi_names_handler_path, PyPINamesHandler, {"index": PyPINameIndex()}))
+        pypi_names = PyPINameIndex()
+        handlers.append((pypi_names_handler_path, PyPINamesHandler, {"index": pypi_names}))
+        handlers.append((pypi_search_handler_path, PyPISearchHandler, {"index": pypi_names}))
         handlers.append(
             (pypi_details_handler_path, PyPIDetailsHandler, {"cache": PyPIDetailsCache()})
         )

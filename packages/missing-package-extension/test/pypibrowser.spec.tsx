@@ -2,12 +2,16 @@
 // Distributed under the terms of the Modified BSD License.
 
 import { framePromise } from '@jupyterlab/testing';
+import { VDomModel } from '@jupyterlab/ui-components';
 import { Widget } from '@lumino/widgets';
+import type { PackagesModel } from '../src/packagesmodel';
+import { PackagesPanel } from '../src/packagespanel';
 import { PyPIBrowser } from '../src/pypibrowser';
 import { PyPIModel } from '../src/pypimodel';
 import type {
   FetchDetails,
   FetchNamesPage,
+  FetchSearchPage,
   INamesPage
 } from '../src/pypirequest';
 
@@ -295,5 +299,187 @@ describe('PyPIBrowser', () => {
       expect(rowText(node, 'a')).toBe('aDetails unavailable');
       expect(rowText(node, 'b')).toBe('b2.0');
     });
+  });
+});
+
+const SEARCH_FIRST: INamesPage = {
+  names: ['pandas', 'pandas-ta'],
+  next: '1:pandas-ta'
+};
+const SEARCH_LAST: INamesPage = { names: ['aa-pandas'], next: null };
+
+function searchPages() {
+  return jest.fn(async (_query: string, after: string | null) =>
+    after === null ? SEARCH_FIRST : SEARCH_LAST
+  );
+}
+
+/** A browser over the names `a` and `b`, with the search fetcher `fetchSearch`. */
+async function drawSearch(
+  fetchSearch: FetchSearchPage = searchPages(),
+  expand = true,
+  searchDelay?: number
+) {
+  const fetchOne = jest.fn(async (name: string) => ({
+    name,
+    version: '1.0',
+    summary: 's'
+  }));
+  const fetchSpy = jest.fn(fetchSearch);
+  const browser = new PyPIBrowser(
+    new PyPIModel(pages(), fetchOne, fetchSpy, { searchDelay })
+  );
+  browsers.push(browser);
+  Widget.attach(browser, document.body);
+  await settle();
+  if (expand) {
+    await click(browser.node, '.jp-PyPIBrowser-toggle');
+  }
+  return { node: browser.node, fetchOne, fetchSearch: fetchSpy };
+}
+
+/** Put `value` in the search box, as typing does, and wait for the search. */
+async function search(node: HTMLElement, value: string): Promise<void> {
+  const input = node.querySelector<HTMLInputElement>('.jp-PyPIBrowser-search');
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value'
+  )?.set;
+  if (!input || !setter) {
+    throw new Error('No search box');
+  }
+  setter.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await later();
+  await settle();
+}
+
+class FakeInstalled extends VDomModel {
+  state = {
+    kind: 'ready',
+    venv: true,
+    packages: [{ name: 'numpy', version: '2.3.1' }],
+    refreshing: false
+  };
+  title: string | null = 'analysis.ipynb';
+  busy = false;
+  kernelId = 'k';
+  add = jest.fn();
+  change = jest.fn();
+  remove = jest.fn();
+  refresh = jest.fn();
+  setVisible = jest.fn();
+}
+
+describe('SearchBox()', () => {
+  it('should show the box only when expanded', async () => {
+    const { node } = await drawSearch(undefined, false);
+    expect(node.querySelector('.jp-PyPIBrowser-search')).toBeNull();
+    await click(node, '.jp-PyPIBrowser-toggle');
+    const input = node.querySelector('.jp-PyPIBrowser-search');
+    expect(input?.getAttribute('aria-label')).toBe('Search PyPI by name');
+  });
+
+  it('should list the matches', async () => {
+    const { node } = await drawSearch();
+    await search(node, 'pan');
+    expect(names(node)).toEqual(['pandas', 'pandas-ta']);
+  });
+
+  it('should show details on search rows', async () => {
+    const { node } = await drawSearch();
+    await search(node, 'pan');
+    await see(node, ['pandas']);
+    expect(rowText(node, 'pandas')).toBe('pandas1.0s');
+  });
+
+  it('should say when no package is found', async () => {
+    const { node } = await drawSearch(async () => ({ names: [], next: null }));
+    await search(node, 'zzz');
+    expect(node.querySelector('[role="status"]')?.textContent).toBe(
+      'No packages found'
+    );
+  });
+
+  it('should return to A to Z when cleared', async () => {
+    const { node } = await drawSearch();
+    await search(node, 'pan');
+    await search(node, '');
+    expect(names(node)).toEqual(['a', 'b']);
+    expect(node.textContent).not.toContain('No packages found');
+  });
+
+  it('should treat spaces as no search', async () => {
+    const { node, fetchSearch } = await drawSearch();
+    await search(node, '   ');
+    expect(names(node)).toEqual(['a', 'b']);
+    expect(node.textContent).not.toContain('No packages found');
+    expect(fetchSearch).not.toHaveBeenCalled();
+  });
+
+  it('should load the next page at the end', async () => {
+    const { node, fetchSearch } = await drawSearch();
+    await search(node, 'pan');
+    await scroll(node, 800);
+    expect(fetchSearch).toHaveBeenLastCalledWith('pan', '1:pandas-ta');
+    expect(names(node)).toEqual(['pandas', 'pandas-ta', 'aa-pandas']);
+  });
+
+  it('should stop typing at 255 characters', async () => {
+    const { node } = await drawSearch();
+    const input = node.querySelector<HTMLInputElement>(
+      '.jp-PyPIBrowser-search'
+    );
+    expect(input?.maxLength).toBe(255);
+  });
+
+  it('should leave installed packages alone', async () => {
+    const installed = new FakeInstalled();
+    const panel = new PackagesPanel(installed as unknown as PackagesModel);
+    Widget.attach(panel, document.body);
+    const { node } = await drawSearch(async () => ({ names: [], next: null }));
+    await settle();
+    const before = panel.node.innerHTML;
+    await search(node, 'zzz');
+    expect(panel.node.innerHTML).toBe(before);
+    expect(before).toContain('numpy');
+    expect(installed.add).not.toHaveBeenCalled();
+    expect(installed.remove).not.toHaveBeenCalled();
+    expect(installed.refresh).not.toHaveBeenCalled();
+    panel.dispose();
+  });
+
+  it('should not read details of rows that left', async () => {
+    // The search starts before the row has stayed on screen long enough.
+    const { node, fetchOne } = await drawSearch(undefined, true, 20);
+    for (const observer of FakeObserver.instances) {
+      const entries = Array.from(observer.nodes)
+        .filter(row => (row as HTMLElement).dataset.name === 'a')
+        .map(target => ({ target, isIntersecting: true }));
+      observer.callback(
+        entries as IntersectionObserverEntry[],
+        observer as unknown as IntersectionObserver
+      );
+    }
+    await search(node, 'pan');
+    await later();
+    expect(fetchOne).not.toHaveBeenCalledWith('a');
+  });
+
+  it('should offer Try again for a failed search', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const fetchSearch = jest
+      .fn<ReturnType<FetchSearchPage>, Parameters<FetchSearchPage>>()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue(SEARCH_FIRST);
+    const { node, fetchSearch: spy } = await drawSearch(fetchSearch);
+    await search(node, 'pan');
+    expect(node.querySelector('[role="alert"]')?.textContent).toContain(
+      'PyPI cannot be reached.'
+    );
+    await click(node, '.jp-PyPIBrowser-retry');
+    expect(spy).toHaveBeenLastCalledWith('pan', null);
+    expect(names(node)).toEqual(['pandas', 'pandas-ta']);
+    error.mockRestore();
   });
 });
