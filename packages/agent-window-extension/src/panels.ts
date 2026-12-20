@@ -4,8 +4,9 @@
 import type { TranslationBundle } from '@jupyterlab/translation';
 import type { IChatGroup, ISettingSwitch } from './client';
 import { isShown, setShown } from './motion';
+import { icon } from './svgicons';
 
-function make<K extends keyof HTMLElementTagNameMap>(
+function make<K extends Exclude<keyof HTMLElementTagNameMap, 'script'>>(
   tag: K,
   className = '',
   text = ''
@@ -165,9 +166,8 @@ export class HistorySheet extends Sheet {
     } else {
       const trash = make('button', 'jp-AgentWindow-chatDelete');
       trash.type = 'button';
-      trash.innerHTML = svg(
-        'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6',
-        14
+      trash.append(
+        icon('M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6', 14)
       );
       trash.setAttribute('aria-label', t.__('Delete chat: %1', chat.title));
       trash.addEventListener('click', () => {
@@ -216,10 +216,6 @@ const SECTION_ICONS: Record<SectionId, string> = {
   about: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01'
 };
 
-function svg(path: string, size = 16): string {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
-}
-
 export interface ISettingsHandlers {
   onSwitch: (id: string, value: boolean) => void;
   action: (name: string, payload: Record<string, unknown>) => Promise<unknown>;
@@ -262,7 +258,7 @@ export class SettingsSheet {
     const close = make('button', 'jp-AgentSettings-close');
     close.type = 'button';
     close.setAttribute('aria-label', _trans.__('Close settings'));
-    close.innerHTML = svg('M18 6 6 18M6 6l12 12');
+    close.append(icon('M18 6 6 18M6 6l12 12'));
     close.addEventListener('click', _h.onClose);
     head.append(titles, close);
     this._rows = make('div', 'jp-AgentSettings-rows');
@@ -329,8 +325,7 @@ export class SettingsSheet {
     for (const [id, label] of sections) {
       const item = make('button', 'jp-AgentSettings-navItem');
       item.type = 'button';
-      item.innerHTML = svg(SECTION_ICONS[id]);
-      item.append(label);
+      item.append(icon(SECTION_ICONS[id]), label);
       if (id === this._section) {
         item.setAttribute('aria-current', 'page');
       }
