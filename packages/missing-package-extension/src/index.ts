@@ -215,7 +215,7 @@ const panelPlugin: JupyterFrontEndPlugin<void> = {
         trans
       });
       host.addWidget(new PackagesPanel(model, translator));
-      host.addWidget(new PyPIBrowser(new PyPIModel(), translator));
+      host.addWidget(new PyPIBrowser(new PyPIModel(), model, translator));
       // The content was added to a panel that may already be on screen.
       model.setVisible(host.isVisible);
     });

@@ -53,8 +53,47 @@
 .jp-PyPIBrowser-title {
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.jp-PyPIBrowser-install,
+.jp-PyPIBrowser-installed {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.jp-PyPIBrowser-installed {
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-PyPIBrowser-notice {
+  flex: 0 0 auto;
+  margin: 0 12px 8px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-PyPIBrowser-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  border: 2px solid var(--jp-ui-font-color2);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: jp-PyPIBrowser-spin 1s linear infinite;
+}
+
+@keyframes jp-PyPIBrowser-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jp-PyPIBrowser-spinner {
+    animation: none;
+  }
 }
 
 .jp-PyPIBrowser-version,

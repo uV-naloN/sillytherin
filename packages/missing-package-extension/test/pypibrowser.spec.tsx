@@ -3,9 +3,12 @@
 
 import { framePromise } from '@jupyterlab/testing';
 import { VDomModel } from '@jupyterlab/ui-components';
+import { Signal } from '@lumino/signaling';
 import { Widget } from '@lumino/widgets';
 import type { PackagesModel } from '../src/packagesmodel';
 import { PackagesPanel } from '../src/packagespanel';
+import type { IInstallView } from '../src/packagesmodel';
+import type { IInstaller } from '../src/pypibrowser';
 import { PyPIBrowser } from '../src/pypibrowser';
 import { PyPIModel } from '../src/pypimodel';
 import type {
@@ -19,6 +22,20 @@ const FIRST: INamesPage = { names: ['a', 'b'], next: 'b' };
 const LAST: INamesPage = { names: ['c'], next: null };
 
 const browsers: PyPIBrowser[] = [];
+
+/** An installer that is ready to install nothing in particular. */
+function idleInstaller(): IInstaller {
+  return {
+    install: {
+      blocked: null,
+      installed: new Set<string>(),
+      adding: null,
+      busy: false
+    },
+    stateChanged: new Signal<unknown, void>({}),
+    add: async () => undefined
+  };
+}
 
 /** Reports the rows it watches as visible when asked. */
 class FakeObserver {
@@ -69,8 +86,16 @@ async function see(node: HTMLElement, visible: string[]): Promise<void> {
   await settle();
 }
 
+const INSTALL_PARTS = '.jp-PyPIBrowser-install, .jp-PyPIBrowser-installed';
+
+/** The text of a row without its Install button or Installed mark. */
 function rowText(node: HTMLElement, name: string): string | null | undefined {
-  return node.querySelector(`li[data-name="${name}"]`)?.textContent;
+  const row = node.querySelector(`li[data-name="${name}"]`)?.cloneNode(true);
+  if (!(row instanceof HTMLElement)) {
+    return undefined;
+  }
+  row.querySelectorAll(INSTALL_PARTS).forEach(part => part.remove());
+  return row.textContent;
 }
 
 /** An opened browser over the names `a` and `b`. */
@@ -79,10 +104,11 @@ async function drawDetails(
     name,
     version: '1.0',
     summary: 's'
-  })
+  }),
+  installer: IInstaller = idleInstaller()
 ) {
   const fetchSpy = jest.fn(fetchOne);
-  const browser = new PyPIBrowser(new PyPIModel(pages(), fetchSpy));
+  const browser = new PyPIBrowser(new PyPIModel(pages(), fetchSpy), installer);
   browsers.push(browser);
   Widget.attach(browser, document.body);
   await settle();
@@ -104,7 +130,7 @@ function pages() {
 }
 
 async function draw(fetchPage: FetchNamesPage = pages()) {
-  const browser = new PyPIBrowser(new PyPIModel(fetchPage));
+  const browser = new PyPIBrowser(new PyPIModel(fetchPage), idleInstaller());
   browsers.push(browser);
   Widget.attach(browser, document.body);
   await settle();
@@ -118,7 +144,7 @@ async function click(node: HTMLElement, selector: string): Promise<void> {
 
 function names(node: HTMLElement): string[] {
   return Array.from(node.querySelectorAll('li')).map(
-    item => item.textContent ?? ''
+    item => item.querySelector('.jp-PyPIBrowser-title')?.textContent ?? ''
   );
 }
 
@@ -318,7 +344,8 @@ function searchPages() {
 async function drawSearch(
   fetchSearch: FetchSearchPage = searchPages(),
   expand = true,
-  searchDelay?: number
+  searchDelay?: number,
+  installer: IInstaller = idleInstaller()
 ) {
   const fetchOne = jest.fn(async (name: string) => ({
     name,
@@ -327,7 +354,8 @@ async function drawSearch(
   }));
   const fetchSpy = jest.fn(fetchSearch);
   const browser = new PyPIBrowser(
-    new PyPIModel(pages(), fetchOne, fetchSpy, { searchDelay })
+    new PyPIModel(pages(), fetchOne, fetchSpy, { searchDelay }),
+    installer
   );
   browsers.push(browser);
   Widget.attach(browser, document.body);
@@ -481,5 +509,220 @@ describe('SearchBox()', () => {
     expect(spy).toHaveBeenLastCalledWith('pan', null);
     expect(names(node)).toEqual(['pandas', 'pandas-ta']);
     error.mockRestore();
+  });
+});
+
+/** An installer whose view a test sets. */
+class FakeInstaller extends VDomModel implements IInstaller {
+  install: IInstallView = {
+    blocked: null,
+    installed: new Set<string>(),
+    adding: null,
+    busy: false
+  };
+  add = jest.fn(async () => undefined);
+  set(view: Partial<IInstallView>): void {
+    this.install = { ...this.install, ...view };
+    this.stateChanged.emit();
+  }
+}
+
+function row(node: HTMLElement, name: string): Element | null {
+  return node.querySelector(`li[data-name="${name}"]`);
+}
+
+function installButton(node: HTMLElement, name: string) {
+  return row(node, name)?.querySelector<HTMLButtonElement>(
+    'button.jp-PyPIBrowser-install'
+  );
+}
+
+function marks(node: HTMLElement) {
+  return Array.from(node.querySelectorAll('li')).map(item => {
+    const button = item.querySelector('button.jp-PyPIBrowser-install');
+    return (
+      button?.textContent ??
+      item.querySelector('.jp-PyPIBrowser-installed')?.textContent
+    );
+  });
+}
+
+describe('InstallCell()', () => {
+  async function drawInstall(view: Partial<IInstallView> = {}) {
+    const installer = new FakeInstaller();
+    installer.install = { ...installer.install, ...view };
+    const { node } = await drawDetails(undefined, installer);
+    return { node, installer };
+  }
+
+  it('should install with one click', async () => {
+    const { node, installer } = await drawInstall();
+    await click(node, 'li[data-name="a"] button.jp-PyPIBrowser-install');
+    expect(installer.add).toHaveBeenCalledTimes(1);
+    expect(installer.add).toHaveBeenCalledWith({ name: 'a', version: '' });
+    expect(document.querySelector('.jp-Dialog')).toBeNull();
+  });
+
+  it('should say which row is installing', async () => {
+    const { node } = await drawInstall({ adding: 'a', busy: true });
+    const a = installButton(node, 'a');
+    expect(a?.textContent).toBe('Installing…');
+    expect(a?.disabled).toBe(true);
+    expect(a?.getAttribute('aria-busy')).toBe('true');
+    expect(node.querySelectorAll('.jp-PyPIBrowser-spinner')).toHaveLength(1);
+    const b = installButton(node, 'b');
+    expect(b?.textContent).toBe('Install');
+    expect(b?.disabled).toBe(true);
+    expect(b?.querySelector('.jp-PyPIBrowser-spinner')).toBeNull();
+  });
+
+  it('should show Installed instead of Install', async () => {
+    const { node } = await drawInstall({ installed: new Set(['a']) });
+    expect(row(node, 'a')?.textContent).toContain('Installed');
+    expect(installButton(node, 'a')).toBeNull();
+    expect(installButton(node, 'b')?.textContent).toBe('Install');
+  });
+
+  it('should match names the way PyPI does', async () => {
+    const installer = new FakeInstaller();
+    installer.install = {
+      ...installer.install,
+      installed: new Set(['scikit-learn'])
+    };
+    const fetchPage = jest.fn(async () => ({
+      names: ['Scikit_Learn'],
+      next: null
+    }));
+    const browser = new PyPIBrowser(new PyPIModel(fetchPage), installer);
+    browsers.push(browser);
+    Widget.attach(browser, document.body);
+    await settle();
+    await click(browser.node, '.jp-PyPIBrowser-toggle');
+    expect(marks(browser.node)).toEqual(['Installed']);
+  });
+
+  it('should follow the notebook', async () => {
+    const { node, installer } = await drawInstall({
+      installed: new Set(['a'])
+    });
+    expect(marks(node)).toEqual(['Installed', 'Install']);
+    installer.set({ installed: new Set(['b']) });
+    await settle();
+    expect(marks(node)).toEqual(['Install', 'Installed']);
+  });
+
+  it('should mark search results too', async () => {
+    const fetchSearch = jest.fn(async () => ({
+      names: ['a', 'b'],
+      next: null
+    }));
+    const installer = new FakeInstaller();
+    installer.install = { ...installer.install, installed: new Set(['a']) };
+    const { node } = await drawSearch(fetchSearch, true, undefined, installer);
+    await search(node, 'pan');
+    expect(marks(node)).toEqual(['Installed', 'Install']);
+  });
+
+  it('should install from a search result', async () => {
+    const fetchSearch = jest.fn(async () => ({
+      names: ['a', 'b'],
+      next: null
+    }));
+    const installer = new FakeInstaller();
+    const { node } = await drawSearch(fetchSearch, true, undefined, installer);
+    await search(node, 'pan');
+    await click(node, 'li[data-name="b"] button.jp-PyPIBrowser-install');
+    expect(installer.add).toHaveBeenCalledWith({ name: 'b', version: '' });
+  });
+
+  it('should show the full name on the button', async () => {
+    const installer = new FakeInstaller();
+    const fetchPage = jest.fn(async () => ({
+      names: ['Pandas_Extra'],
+      next: null
+    }));
+    const browser = new PyPIBrowser(new PyPIModel(fetchPage), installer);
+    browsers.push(browser);
+    Widget.attach(browser, document.body);
+    await settle();
+    await click(browser.node, '.jp-PyPIBrowser-toggle');
+    expect(
+      installButton(browser.node, 'Pandas_Extra')?.getAttribute('aria-label')
+    ).toBe('Install Pandas_Extra');
+    expect(
+      row(browser.node, 'Pandas_Extra')?.querySelector('.jp-PyPIBrowser-title')
+        ?.textContent
+    ).toBe('Pandas_Extra');
+  });
+
+  it('should offer Install again after a failure', async () => {
+    const { node, installer } = await drawInstall({ adding: 'a', busy: true });
+    expect(installButton(node, 'a')?.textContent).toBe('Installing…');
+    installer.set({ adding: null, busy: false });
+    await settle();
+    const a = installButton(node, 'a');
+    expect(a?.textContent).toBe('Install');
+    expect(a?.disabled).toBe(false);
+  });
+
+  it('should say installs need a venv', async () => {
+    const { node, installer } = await drawInstall({ blocked: 'noVenv' });
+    expect(node.querySelector('.jp-PyPIBrowser-notice')?.textContent).toBe(
+      'Installing needs a venv. This notebook is not using one.'
+    );
+    for (const name of ['a', 'b']) {
+      expect(installButton(node, name)?.disabled).toBe(true);
+    }
+    installButton(node, 'a')?.click();
+    await settle();
+    expect(installer.add).not.toHaveBeenCalled();
+  });
+
+  it('should say why there is no kernel', async () => {
+    const texts = {
+      noNotebook: 'Open a notebook to install packages.',
+      noKernel:
+        'This notebook has no running kernel, so packages cannot be installed.',
+      notPython: 'Packages can only be installed in Python notebooks.',
+      loading: "Reading this notebook's packages…",
+      error: "Could not read this notebook's packages, so Install is off."
+    } as const;
+    const { node, installer } = await drawInstall();
+    expect(node.querySelector('.jp-PyPIBrowser-notice')).toBeNull();
+    for (const [blocked, text] of Object.entries(texts)) {
+      installer.set({ blocked: blocked as keyof typeof texts });
+      await settle();
+      expect(node.querySelector('.jp-PyPIBrowser-notice')?.textContent).toBe(
+        text
+      );
+      expect(installButton(node, 'a')?.disabled).toBe(true);
+      installButton(node, 'a')?.click();
+    }
+    await settle();
+    expect(installer.add).not.toHaveBeenCalled();
+  });
+
+  it('should wait while another install runs', async () => {
+    const { node } = await drawInstall({ busy: true });
+    for (const name of ['a', 'b']) {
+      expect(installButton(node, name)?.disabled).toBe(true);
+    }
+    expect(node.textContent).not.toContain('Installing…');
+  });
+
+  it('should disable a name that is not valid', async () => {
+    const installer = new FakeInstaller();
+    const long = 'x'.repeat(101);
+    const fetchPage = jest.fn(async () => ({ names: [long], next: null }));
+    const browser = new PyPIBrowser(new PyPIModel(fetchPage), installer);
+    browsers.push(browser);
+    Widget.attach(browser, document.body);
+    await settle();
+    await click(browser.node, '.jp-PyPIBrowser-toggle');
+    const button = installButton(browser.node, long);
+    expect(button?.disabled).toBe(true);
+    button?.click();
+    await settle();
+    expect(installer.add).not.toHaveBeenCalled();
   });
 });

@@ -79,3 +79,11 @@ export function endsLikeArchive(argument: string): boolean {
   const lower = argument.toLowerCase();
   return ARCHIVE_SUFFIXES.some(suffix => lower.endsWith(suffix));
 }
+
+/**
+ * `name` as PyPI compares names: lower case, with each run of `-`, `_` or `.`
+ * as one `-`.
+ */
+export function canonicalName(name: string): string {
+  return name.toLowerCase().replace(/[-_.]+/g, '-');
+}
