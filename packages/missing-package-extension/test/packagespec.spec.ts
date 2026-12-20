@@ -1,7 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { parseSpec } from '../src/packagespec';
+import { canonicalName, parseSpec } from '../src/packagespec';
 
 function names(values: string[]) {
   return values.map(value => parseSpec(value, ''));
@@ -82,5 +82,19 @@ describe('#parseSpec()', () => {
     for (const result of versions(values)) {
       expect(result).toEqual(BAD_VERSION);
     }
+  });
+});
+
+describe('#canonicalName()', () => {
+  it('should lower-case and join with a dash', () => {
+    expect(canonicalName('Scikit_Learn')).toBe('scikit-learn');
+  });
+
+  it('should join a run of separators', () => {
+    expect(canonicalName('a._-b')).toBe('a-b');
+  });
+
+  it('should leave a canonical name alone', () => {
+    expect(canonicalName('scikit-learn')).toBe('scikit-learn');
   });
 });

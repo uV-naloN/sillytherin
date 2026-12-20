@@ -8,14 +8,13 @@ import type { NotebookBridge } from './notebookbridge';
 import { replay, setShown } from './motion';
 import { ModelPicker } from './modelpicker';
 import { HistorySheet, SettingsSheet } from './panels';
+import { gauge, GAUGE_LENGTH, icon, mark as logo } from './svgicons';
 import type {
   ConnectionState,
   IChatLine,
   IPicker,
   IServerEvent
 } from './client';
-
-const MARK = `<svg viewBox="0 0 220 220" width="__S__" height="__S__" aria-hidden="true"><defs><linearGradient id="st-mark-__S__" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#42A5F5"/><stop offset="1" stop-color="#1565C0"/></linearGradient></defs><g transform="translate(10 8)"><path d="M152 68 L156 86 M156 86 L149 97 M156 86 L165 95" stroke="#EF5350" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M150 52 C150 30 124 22 100 22 C70 22 48 40 48 64 C48 92 76 98 100 104 C128 111 154 120 154 146 C154 172 128 182 100 182 C76 182 54 172 46 150" fill="none" stroke="url(#st-mark-__S__)" stroke-width="34" stroke-linecap="round"/><ellipse cx="146" cy="50" rx="23" ry="21" fill="url(#st-mark-__S__)"/><circle cx="141" cy="44" r="8" fill="#fff"/><circle cx="143" cy="45" r="4" fill="#0D1B2A"/></g></svg>`;
 
 const ICONS = {
   plus: 'M12 5v14M5 12h14',
@@ -38,17 +37,7 @@ const EFFORT_ORDER = [
   'xhigh',
   'max'
 ];
-const GAUGE_ARC = 'M4 15 A8 8 0 0 1 20 15';
-const GAUGE_LENGTH = Math.PI * 8;
-
-/** The effort dial; `_renderEffort` moves its needle and fill so they animate. */
-const GAUGE = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" overflow="visible" aria-hidden="true"><defs><linearGradient id="st-gauge" x1="4" y1="0" x2="20" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#22c55e"/><stop offset=".55" stop-color="#f59e0b"/><stop offset="1" stop-color="#ef4444"/></linearGradient></defs><path class="jp-AgentWindow-gaugeDefault" d="${GAUGE_ARC}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="1.6 2.4"/><path class="jp-AgentWindow-gaugeTrack" d="${GAUGE_ARC}" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="jp-AgentWindow-gaugeFill" d="${GAUGE_ARC}" stroke="url(#st-gauge)" stroke-width="2" stroke-linecap="round" stroke-dasharray="${GAUGE_LENGTH}" stroke-dashoffset="${GAUGE_LENGTH}"/><line class="jp-AgentWindow-needle" x1="12" y1="15" x2="12" y2="8.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="15" r="1.6" fill="currentColor"/></svg>`;
-
-function icon(path: string): string {
-  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
+function el<K extends Exclude<keyof HTMLElementTagNameMap, 'script'>>(
   tag: K,
   className = '',
   text = ''
@@ -58,7 +47,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
     node.className = className;
   }
   if (text) {
-    node.textContent = text;
+    node.append(text);
   }
   return node;
 }
@@ -196,7 +185,7 @@ export class AgentWindow {
 
     const header = el('div', 'jp-AgentWindow-header');
     const mark = el('span', 'jp-AgentWindow-mark');
-    mark.innerHTML = MARK.replace(/__S__/g, '22');
+    mark.append(logo(22, 'st-mark-22'));
     header.append(
       mark,
       el('span', 'jp-AgentWindow-title', this._trans.__('Agent'))
@@ -261,10 +250,17 @@ export class AgentWindow {
     this._effortButton.type = 'button';
     this._effortButton.hidden = true;
     this._effortButton.addEventListener('click', () => this._cycleEffort());
-    this._effortButton.innerHTML = `${GAUGE}<span class="jp-AgentWindow-tip" role="tooltip"></span>`;
+    const tip = el('span', 'jp-AgentWindow-tip');
+    tip.setAttribute('role', 'tooltip');
+    this._effortButton.replaceChildren(gauge(), tip);
     this._sendButton = el('button', 'jp-AgentWindow-send');
     this._sendButton.setAttribute('aria-label', this._trans.__('Send'));
-    this._sendButton.innerHTML = `<span class="jp-AgentWindow-sendIcon" data-icon="send">${icon(ICONS.send)}</span><span class="jp-AgentWindow-sendIcon" data-icon="stop">${icon(ICONS.stop)}</span>`;
+    for (const name of ['send', 'stop'] as const) {
+      const holder = el('span', 'jp-AgentWindow-sendIcon');
+      holder.dataset.icon = name;
+      holder.append(icon(ICONS[name]));
+      this._sendButton.append(holder);
+    }
     this._sendButton.addEventListener('click', () => this._submit());
     controls.append(
       this._model.node,
@@ -301,10 +297,7 @@ export class AgentWindow {
     node.append(header, this._messages, composer, this._history.node);
 
     this.launcher.setAttribute('aria-label', this._trans.__('Open agent'));
-    this.launcher.innerHTML = MARK.replace(/__S__/g, '34').replace(
-      /st-mark-34/g,
-      'st-mark-launcher'
-    );
+    this.launcher.replaceChildren(logo(34, 'st-mark-launcher'));
     this.launcher.addEventListener('click', () => this.setMinimised(false));
 
     this._renderSend();
@@ -313,7 +306,7 @@ export class AgentWindow {
     gear.type = 'button';
     gear.setAttribute('aria-label', this._trans.__('Settings'));
     const gearIcon = el('span');
-    gearIcon.innerHTML = icon(ICONS.settings);
+    gearIcon.append(icon(ICONS.settings));
     gear.append(gearIcon);
     gear.addEventListener('click', () => this._openSettings(true));
     this.dock.append(this.launcher, gear);
@@ -346,10 +339,7 @@ export class AgentWindow {
   private _buildEmpty(): HTMLElement {
     const box = el('div', 'jp-AgentWindow-empty');
     const mark = el('span', 'jp-AgentWindow-emptyMark');
-    mark.innerHTML = MARK.replace(/__S__/g, '44').replace(
-      /st-mark-44/g,
-      'st-mark-empty'
-    );
+    mark.append(logo(44, 'st-mark-empty'));
     box.append(
       mark,
       el(
@@ -376,7 +366,7 @@ export class AgentWindow {
       chip.style.setProperty('--aw-i', String(i));
       chip.append(el('span', '', text));
       const arrow = el('span', 'jp-AgentWindow-chipArrow');
-      arrow.innerHTML = icon('M5 12h14M13 6l6 6-6 6');
+      arrow.append(icon('M5 12h14M13 6l6 6-6 6'));
       chip.append(arrow);
       chip.addEventListener('click', () => {
         this._input.value = text;
@@ -403,7 +393,7 @@ export class AgentWindow {
     const b = el('button', 'jp-AgentWindow-icon');
     b.setAttribute('aria-label', label);
     b.title = label;
-    b.innerHTML = icon(path);
+    b.append(icon(path));
     b.addEventListener('click', onClick);
     return b;
   }
@@ -482,7 +472,9 @@ export class AgentWindow {
       : this._trans.__('Enlarge');
     this._sizeButton.setAttribute('aria-label', label);
     this._sizeButton.title = label;
-    this._sizeButton.innerHTML = icon(this._big ? ICONS.shrink : ICONS.max);
+    this._sizeButton.replaceChildren(
+      icon(this._big ? ICONS.shrink : ICONS.max)
+    );
   }
 
   private _dragStart(event: PointerEvent): void {

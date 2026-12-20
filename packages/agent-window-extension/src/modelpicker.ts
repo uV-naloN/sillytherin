@@ -3,12 +3,13 @@
 
 import type { TranslationBundle } from '@jupyterlab/translation';
 import type { IPicker, IPickerOption } from './client';
+import { icon } from './svgicons';
 import { setShown } from './motion';
 
 const RECENT_KEY = 'sillytherin-agent-recent-models';
 const RECENT_MAX = 4;
 
-function make<K extends keyof HTMLElementTagNameMap>(
+function make<K extends Exclude<keyof HTMLElementTagNameMap, 'script'>>(
   tag: K,
   className = '',
   text = ''
@@ -17,10 +18,6 @@ function make<K extends keyof HTMLElementTagNameMap>(
   node.className = className;
   node.textContent = text;
   return node;
-}
-
-function svg(path: string, size = 14): string {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
 }
 
 /** "Vendor: Model" names split in two; names without a vendor keep it empty. */
@@ -69,15 +66,15 @@ export class ModelPicker {
     this._button.setAttribute('aria-expanded', 'false');
     this._label = make('span', 'jp-AgentModel-label');
     const chevron = make('span', 'jp-AgentModel-chevron');
-    chevron.innerHTML = svg('M6 15l6-6 6 6', 12);
+    chevron.append(icon('M6 15l6-6 6 6', 12));
     this._button.append(this._label, chevron);
     this._button.addEventListener('click', () => this.open(!this._open));
 
     this._menu = make('div', 'jp-AgentModel-menu');
     this._menu.hidden = true;
     const search = make('label', 'jp-AgentModel-search');
-    search.innerHTML = svg(
-      'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3'
+    search.append(
+      icon('M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3', 14)
     );
     this._input = make('input');
     this._input.type = 'text';
@@ -272,7 +269,7 @@ export class ModelPicker {
     addMarked(id, o.id, words);
     text.append(name, id);
     const check = make('span', 'jp-AgentModel-check');
-    check.innerHTML = svg('M5 12l5 5L20 7');
+    check.append(icon('M5 12l5 5L20 7', 14));
     row.append(text);
     if (o.group) {
       row.append(make('span', 'jp-AgentModel-provider', o.group));

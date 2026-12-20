@@ -383,6 +383,172 @@ describe('PackagesModel', () => {
     });
   });
 
+  describe('#install', () => {
+    const spec = { name: 'Scikit_Learn', version: '' };
+    const added: Reply = {
+      status: 'ok',
+      stdout: `${JSON.stringify({
+        status: 'added',
+        version: '1',
+        restart: false,
+        changed: []
+      })}\n`
+    };
+
+    /** A kernel that lists Pillow, then also Scikit-Learn once an install ran. */
+    function installer(reply: Reply | Promise<Reply> = added) {
+      let done = false;
+      return pythonKernel(async code => {
+        if (code === listCode()) {
+          return listReply(done ? ['Pillow', 'Scikit-Learn'] : ['Pillow']);
+        }
+        const result = await reply;
+        done = true;
+        return result;
+      });
+    }
+
+    afterEach(() => {
+      Notification.dismiss();
+    });
+
+    it('should list installed names in canonical form', async () => {
+      const { model } = await opened(notebook('a.ipynb', installer()));
+      expect(model.install).toEqual({
+        blocked: null,
+        installed: new Set(['pillow']),
+        adding: null,
+        busy: false
+      });
+    });
+
+    it('should name the package being added', async () => {
+      const wait = held(added);
+      const { model } = await opened(
+        notebook('a.ipynb', installer(wait.promise))
+      );
+      const adding = model.add(spec);
+      expect(model.install.adding).toBe('scikit-learn');
+      expect(model.install.busy).toBe(true);
+      wait.release();
+      await adding;
+    });
+
+    it('should keep the name until the list is read', async () => {
+      const wait = held(listReply(['Pillow', 'Scikit-Learn']));
+      let reads = 0;
+      const kernel = pythonKernel(code => {
+        if (code !== listCode()) {
+          return added;
+        }
+        return reads++ === 0 ? listReply(['Pillow']) : wait.promise;
+      });
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      await model.add(spec);
+      await settle();
+      expect(model.install.busy).toBe(false);
+      expect(model.install.adding).toBe('scikit-learn');
+      wait.release();
+      await settle();
+      expect(model.install.adding).toBeNull();
+      expect(model.install.installed.has('scikit-learn')).toBe(true);
+    });
+
+    it('should clear the name after a failed add', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation();
+      const { model } = await opened(notebook('a.ipynb', installer('restart')));
+      await model.add(spec);
+      await settle();
+      expect(model.install.adding).toBeNull();
+      warn.mockRestore();
+    });
+
+    it('should keep the name tied to its kernel', async () => {
+      const wait = held(added);
+      const a = notebook('a.ipynb', installer(wait.promise));
+      const b = notebook(
+        'b.ipynb',
+        pythonKernel(() => listReply(['c']))
+      );
+      const { model, show } = await opened(a);
+      const adding = model.add(spec);
+      show(b);
+      await settle();
+      expect(model.install.adding).toBeNull();
+      show(a);
+      expect(model.install.adding).toBe('scikit-learn');
+      wait.release();
+      await adding;
+    });
+
+    it('should show the marks of the current notebook', async () => {
+      const a = notebook('a.ipynb', installer());
+      const wait = held(listReply(['rich']));
+      const b = notebook(
+        'b.ipynb',
+        pythonKernel(() => wait.promise)
+      );
+      const { model, show } = await opened(a);
+      show(b);
+      expect(model.install.installed).toEqual(new Set());
+      wait.release();
+      await settle();
+      expect(model.install.installed).toEqual(new Set(['rich']));
+    });
+
+    it('should block installs until the list is read', async () => {
+      const blocked = async (panel: FakePanel | null) =>
+        (await opened(panel)).model.install;
+      expect((await blocked(null)).blocked).toBe('noNotebook');
+      expect((await blocked(notebook('a.ipynb', null))).blocked).toBe(
+        'noKernel'
+      );
+      const other = pythonKernel(() => listReply([]), 'r');
+      expect((await blocked(notebook('a.ipynb', other))).blocked).toBe(
+        'notPython'
+      );
+      const bad = pythonKernel(() => ({ status: 'ok', stdout: 'x' }));
+      const failed = await blocked(notebook('a.ipynb', bad));
+      expect(failed.blocked).toBe('error');
+      expect(failed.installed).toEqual(new Set());
+      const wait = held(listReply(['numpy']));
+      const { model } = create(
+        notebook(
+          'a.ipynb',
+          pythonKernel(() => wait.promise)
+        )
+      );
+      const reading = model.refresh();
+      await settle();
+      expect(model.install.blocked).toBe('loading');
+      expect(model.install.installed).toEqual(new Set());
+      wait.release();
+      await reading;
+    });
+
+    it('should block installs without a venv', async () => {
+      const { model } = await opened(
+        notebook(
+          'a.ipynb',
+          pythonKernel(() => listReply(['Pillow'], false))
+        )
+      );
+      expect(model.install.blocked).toBe('noVenv');
+      expect(model.install.installed).toEqual(new Set(['pillow']));
+    });
+
+    it('should be busy but not adding for a removal', async () => {
+      const wait = held({ status: 'ok', stdout: 'x' });
+      const kernel = installer(wait.promise);
+      const { model } = await opened(notebook('a.ipynb', kernel));
+      const removing = model.remove({ name: 'Pillow' }, kernel.id);
+      expect(model.install.busy).toBe(true);
+      expect(model.install.adding).toBeNull();
+      wait.release();
+      await removing;
+    });
+  });
+
   describe('#add()', () => {
     const spec = { name: 'b', version: '' };
     const added: Reply = {

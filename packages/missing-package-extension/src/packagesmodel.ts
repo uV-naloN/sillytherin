@@ -20,6 +20,7 @@ import type {
 import { listCode, parseList } from './kernelcode';
 import { runSnippet } from './kernelrun';
 import type { IPackageSpec } from './packagespec';
+import { canonicalName } from './packagespec';
 import { removePackage } from './removepackage';
 
 /**
@@ -47,6 +48,35 @@ export interface IPackagesModelOptions {
   events: InstallEvents;
   /** For the add messages. */
   trans: TranslationBundle;
+}
+
+/** Why **Install** on a PyPI row is off. */
+export type InstallBlock =
+  | 'noNotebook'
+  | 'noKernel'
+  | 'notPython'
+  | 'loading'
+  | 'error'
+  | 'noVenv';
+
+/**
+ * What the PyPI rows may do for the current notebook's kernel.
+ */
+export interface IInstallView {
+  /** Why Install is off; `null` when a click can install. */
+  blocked: InstallBlock | null;
+  /** Canonical names of the kernel's packages; empty until the list is read. */
+  installed: ReadonlySet<string>;
+  /** Canonical name being added, until the list is read again; else `null`. */
+  adding: string | null;
+  /** An install of any kind runs for the current kernel. */
+  busy: boolean;
+}
+
+/** The canonical name of an add, and whether the add has ended. */
+interface IAdding {
+  name: string;
+  done: boolean;
 }
 
 /** The reads of one notebook and kernel; a newer one replaces it. */
@@ -89,6 +119,23 @@ export class PackagesModel extends VDomModel {
     return kernel !== null && this._busy.has(kernel.id);
   }
 
+  /** What the PyPI rows may do for the current notebook's kernel. */
+  get install(): IInstallView {
+    const state = this._state;
+    const kernelId = this.kernelId;
+    const adding = (kernelId && this._adding.get(kernelId)?.name) || null;
+    const busy = this.busy;
+    if (state.kind !== 'ready') {
+      return { blocked: state.kind, installed: new Set(), adding, busy };
+    }
+    return {
+      blocked: state.venv ? null : 'noVenv',
+      installed: new Set(state.packages.map(item => canonicalName(item.name))),
+      adding,
+      busy
+    };
+  }
+
   /** The id of the current notebook's kernel, or `null` without one. */
   get kernelId(): string | null {
     return this._kernel()?.id ?? null;
@@ -101,8 +148,10 @@ export class PackagesModel extends VDomModel {
    * kernel.
    */
   add(spec: IPackageSpec): Promise<void> {
-    return this._install(this.kernelId, (kernel, where) =>
-      addPackage(kernel, spec, where, this._trans)
+    return this._install(
+      this.kernelId,
+      (kernel, where) => addPackage(kernel, spec, where, this._trans),
+      canonicalName(spec.name)
     );
   }
 
@@ -181,7 +230,8 @@ export class PackagesModel extends VDomModel {
   /** Run one install for `kernelId`, then have the list read again. */
   private _install(
     kernelId: string | null,
-    job: (kernel: Kernel.IKernelConnection, where: string) => Promise<void>
+    job: (kernel: Kernel.IKernelConnection, where: string) => Promise<void>,
+    adding?: string
   ): Promise<void> {
     const panel = this._panel;
     const kernel = this._kernel();
@@ -197,9 +247,16 @@ export class PackagesModel extends VDomModel {
       return Promise.resolve();
     }
     this._busy.add(kernel.id);
+    const mark = adding === undefined ? null : { name: adding, done: false };
+    if (mark) {
+      this._adding.set(kernel.id, mark);
+    }
     this.stateChanged.emit();
     return job(kernel, panel.title.label).finally(() => {
       this._busy.delete(kernel.id);
+      if (mark) {
+        mark.done = true;
+      }
       this._events.emit(kernel.id);
       this.stateChanged.emit();
     });
@@ -299,6 +356,8 @@ export class PackagesModel extends VDomModel {
     if (epoch !== this._epoch) {
       return;
     }
+    const added = this._adding.get(kernel.id);
+    const follows = added?.done === true ? added : null;
     if (language !== 'python') {
       this._set(language === null ? { kind: 'error' } : { kind: 'notPython' });
       return;
@@ -316,11 +375,20 @@ export class PackagesModel extends VDomModel {
         return;
       }
       if (reply) {
+        this._forget(kernel.id, follows);
         this._set({ kind: 'ready', ...reply, refreshing: false });
         return;
       }
     }
+    this._forget(kernel.id, follows);
     this._set({ kind: 'error' });
+  }
+
+  /** Drop the name of an add that ended before the read that just finished. */
+  private _forget(kernelId: string, added: IAdding | null): void {
+    if (added && this._adding.get(kernelId) === added) {
+      this._adding.delete(kernelId);
+    }
   }
 
   private _set(state: PackagesState): void {
@@ -333,6 +401,8 @@ export class PackagesModel extends VDomModel {
   private _trans: TranslationBundle;
   /** Ids of the kernels that an install runs in. */
   private _busy = new Set<string>();
+  /** The package being added per kernel id, kept until the list is read. */
+  private _adding = new Map<string, IAdding>();
   private _panel: NotebookPanel | null = null;
   private _state: PackagesState = { kind: 'noNotebook' };
   private _visible = false;
