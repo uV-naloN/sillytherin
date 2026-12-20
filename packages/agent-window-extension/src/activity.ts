@@ -6,7 +6,7 @@ import type { IWorkGroupLine } from './client';
 
 export type WorkStatus = 'running' | 'waiting' | 'finished' | 'interrupted';
 
-function make<K extends keyof HTMLElementTagNameMap>(
+function make<K extends Exclude<keyof HTMLElementTagNameMap, 'script'>>(
   tag: K,
   className = '',
   text = ''

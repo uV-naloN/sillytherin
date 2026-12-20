@@ -853,6 +853,15 @@ describe('#addCode()', () => {
     });
   });
 
+  it('should install a name written with capitals and underscores', () => {
+    const python = makeVenv();
+    expect(add(python, 'Dummy_Pkg')).toMatchObject({
+      status: 'added',
+      version: '0.2.0'
+    });
+    expect(installed(python)).toContainEqual({ name: DIST, version: '0.2.0' });
+  });
+
   it('should install with uv when there is no pip', () => {
     const { python, log, env } = uvVenv();
     add(python, DIST, '', env);
