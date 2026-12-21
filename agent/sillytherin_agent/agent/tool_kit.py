@@ -47,21 +47,30 @@ DELETE_CHOICE = Choice("delete", "Delete")
 KEEP_CHOICE = Choice("keep", "Keep")
 DOWNLOAD_CHOICE = Choice("download", "Download")
 DOWNLOAD_AGAIN_CHOICE = Choice("download_again", "Download again")
+KEEP_BOTH_CHOICE = Choice("keep_both", "Keep both")
+REPLACE_CHOICE = Choice("replace", "Replace")
+CANCEL_CHOICE = Choice("cancel", "Cancel")
 
 RUN_OR_SKIP = (RUN_CHOICE, SKIP_CHOICE)
 DELETE_OR_KEEP = (DELETE_CHOICE, KEEP_CHOICE)
 DOWNLOAD_OR_SKIP = (DOWNLOAD_CHOICE, SKIP_CHOICE)
 DOWNLOAD_AGAIN_OR_SKIP = (DOWNLOAD_AGAIN_CHOICE, SKIP_CHOICE)
+# the first is highlighted, so it is the one that destroys nothing
+KEEP_BOTH_REPLACE_OR_CANCEL = (KEEP_BOTH_CHOICE, REPLACE_CHOICE, CANCEL_CHOICE)
 
 
 async def ask_choice(
     question: str, choices: tuple[Choice, ...], accepted: Choice
 ) -> bool:
     """Show the question with its choices; True only when the user picks `accepted`."""
-    answer = await this_chat().asker.ask_choice(
+    return await ask_pick(question, choices) == accepted.id
+
+
+async def ask_pick(question: str, choices: tuple[Choice, ...]) -> str | None:
+    """Show the question with its choices; the id the user picks, or None."""
+    return await this_chat().asker.ask_choice(
         question, choices, APPROVAL_TIMEOUT_SECONDS
     )
-    return answer == accepted.id
 
 
 def error_json(error: WorkspaceError) -> str:

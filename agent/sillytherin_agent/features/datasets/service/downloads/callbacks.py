@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from sillytherin_agent.features.datasets.models import (
+    ClashChoice,
     DatasetPlan,
 )
 from sillytherin_agent.features.workspace.models import WorkspaceRoot
@@ -23,6 +24,11 @@ Approve = Callable[
 ApproveFolder = Callable[
     [DatasetPlan, str, int, int], Awaitable[bool]
 ]  # (plan, folder label, file count, download_bytes) -> Download?
+
+
+ResolveClash = Callable[
+    [DatasetPlan, str, list[str]], Awaitable[ClashChoice | None]
+]  # (plan, folder label, taken names) -> the answer; None = cancel
 
 
 OpenFolder = Callable[[str], WorkspaceRoot]  # project_id -> the open folder

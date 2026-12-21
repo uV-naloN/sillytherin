@@ -565,6 +565,7 @@ class ApprovalDatasets(FakeDatasetService):
         *,
         folder: str | None = None,
         approve_folder: object = None,
+        resolve_clash: object = None,
         pasted_links: frozenset[str] = frozenset(),
     ) -> dict:
         self.mutations.append(("download", project_id, ref))

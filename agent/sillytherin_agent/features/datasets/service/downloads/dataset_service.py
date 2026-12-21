@@ -36,6 +36,7 @@ from sillytherin_agent.features.datasets.service.downloads.callbacks import (
     PanelSnapshot,
     PropsFor,
     Resolve,
+    ResolveClash,
     ResolveLink,
     Send,
 )
@@ -211,6 +212,7 @@ class DatasetService(Generic[PanelSnapshot]):
         *,
         folder: str | None = None,
         approve_folder: ApproveFolder,
+        resolve_clash: ResolveClash,
         pasted_links: frozenset[str] = frozenset(),
     ) -> DirectStarted:
         return await self.direct.request(
@@ -220,6 +222,7 @@ class DatasetService(Generic[PanelSnapshot]):
             files,
             folder=folder,
             approve_folder=approve_folder,
+            resolve_clash=resolve_clash,
             pasted_links=pasted_links,
         )
 

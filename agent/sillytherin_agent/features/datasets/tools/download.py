@@ -1,11 +1,12 @@
 """dataset_download tool: start a background download into the user's open folder.
 
 Quick checks happen here; the transfer runs in the background and the tool
-returns at once. The files are saved as normal files, with no question first.
+returns at once. The files are saved as normal files; the user is asked first only when names are taken.
 A folder the user names must be inside the open folder; creating a missing one is confirmed first.
 """
 
 import json
+import unicodedata
 from typing import TYPE_CHECKING, Annotated
 
 from langchain.tools import ToolRuntime
@@ -17,14 +18,18 @@ from sillytherin_agent.agent.tool_kit import (
     DOWNLOAD_AGAIN_OR_SKIP,
     DOWNLOAD_CHOICE,
     DOWNLOAD_OR_SKIP,
+    KEEP_BOTH_CHOICE,
+    KEEP_BOTH_REPLACE_OR_CANCEL,
+    REPLACE_CHOICE,
     ToolArguments,
     TrimmedText,
     ask_choice,
+    ask_pick,
     error_json,
     shorten,
 )
 from sillytherin_agent.features.datasets.clients import links
-from sillytherin_agent.features.datasets.models import DatasetPlan
+from sillytherin_agent.features.datasets.models import ClashChoice, DatasetPlan
 from sillytherin_agent.features.datasets.rules import look_first_message
 from sillytherin_agent.features.datasets.schemas import DirectStarted
 from sillytherin_agent.features.datasets.service.downloads import (
@@ -48,6 +53,11 @@ PATTERN_MAX_CHARS = 200
 SOURCE_NAMES = {"huggingface": "Hugging Face", "zenodo": "Zenodo"}
 PATHS_SHOWN = 5  # file paths named in the step text
 FOLDER_MAX_CHARS = 1000
+NAMES_ASKED = 20  # taken names listed in the question
+CLASH_LINE_ENDINGS = {
+    "replace": " · replacing existing files",
+    "keep_both": " · keeping both",
+}
 
 
 def step_title(args: dict) -> str:
@@ -108,6 +118,41 @@ async def ask_new_folder(
         f"Licence: {plan.license or 'not stated'} · {plan.url}"
     )
     return await ask_choice(question, DOWNLOAD_OR_SKIP, DOWNLOAD_CHOICE)
+
+
+async def ask_clash(
+    plan: DatasetPlan, label: str, names: list[str]
+) -> ClashChoice | None:
+    """Keep both / Replace / Cancel for names already taken; None on Cancel or timeout."""
+    # plain words: the chat window shows the question as it is, without Markdown
+    count = len(names)
+    subject = (
+        "1 file whose name is" if count == 1 else f"{count:,} files whose names are"
+    )
+    where = "the open folder" if label == "." else f"{label}/"
+    listed = "\n".join(plain_text(name) for name in names[:NAMES_ASKED])
+    replaced = "the ones listed"
+    if count > NAMES_ASKED:
+        listed += f"\nand {count - NAMES_ASKED:,} more"
+        replaced = "all of them"
+    question = (
+        f"{plain_text(plan.name)} has {subject} already taken in {where}:\n\n{listed}\n\n"
+        f"Keep both saves the new files under numbered names. Replace overwrites {replaced}."
+    )
+    answer = await ask_pick(question, KEEP_BOTH_REPLACE_OR_CANCEL)
+    if answer == KEEP_BOTH_CHOICE.id:
+        return "keep_both"
+    if answer == REPLACE_CHOICE.id:
+        return "replace"
+    return None
+
+
+def plain_text(name: str) -> str:
+    """A remote name on one line: control characters and backticks shown as "?"."""
+    return "".join(
+        "?" if c == "`" or unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") else c
+        for c in name
+    )
 
 
 BROKEN_STATUSES = (
@@ -203,9 +248,10 @@ def direct_started_line(started: DirectStarted) -> str:
     where = f"{shown} and {more} more" if more > 0 else shown
     if started["new_folder"]:
         where = f"new folder {started['destination']}/: {where}"
+    ending = CLASH_LINE_ENDINGS.get(started["on_existing"] or "", "")
     if started["status"] == "queued":
-        return f"Queued ({size}) → {where}"
-    return f"Downloading in the background ({size}) → {where}"
+        return f"Queued ({size}) → {where}{ending}"
+    return f"Downloading in the background ({size}) → {where}{ending}"
 
 
 class DatasetDownloadArguments(ToolArguments):
@@ -242,9 +288,11 @@ async def dataset_download(
     anywhere else: show it to the user and ask them to paste it if they want it. A link has no licence information;
     don't state one. The files are saved straight into the open folder as normal files, under their own names, at the
     top level or in `folder` when the user names one; a missing folder is created after the user confirms, so don't
-    ask about it in the chat; hidden files (names starting with a dot) are skipped. Nothing is overwritten: when a name is
-    taken, or two files of the dataset would share one name, nothing is downloaded and you get the reason. Tell the
-    user in the chat and ask what to do; if they want to go on, call again with a narrower `files` pattern.
+    ask about it in the chat; hidden files (names starting with a dot) are skipped. When file names are already
+    taken, the user is asked to keep both, replace or cancel, so don't ask that in the chat either. When a folder
+    has a file's name, or two files of the dataset would share one name, nothing is downloaded and you get the
+    reason. Tell the user in the chat and ask what to do; if they want to go on, call again with a narrower
+    `files` pattern.
     Returns at once with the paths; you'll be told when it's done, so don't read the files before then. Use `files`
     (names or globs like "*.csv") for big datasets. Check dataset_list first: when the project already has matching
     data, use it; download a new copy only when the user asks for one.
@@ -265,6 +313,7 @@ async def dataset_download(
             files,
             folder=folder,
             approve_folder=services.approve_folder,
+            resolve_clash=services.resolve_clash,
             pasted_links=services.pasted_links,
         )
     except WorkspaceError as error:

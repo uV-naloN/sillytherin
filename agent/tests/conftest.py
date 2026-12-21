@@ -297,9 +297,11 @@ class FakeDatasetService:
         *,
         folder=None,
         approve_folder=None,
+        resolve_clash=None,
         pasted_links=frozenset(),
     ):
         self.folders.append(folder)
+        self.resolve_clash = resolve_clash
         self.calls.append(("request_direct", project_id, session_id, ref, files))
         self.pasted_links = pasted_links
         if self.error:

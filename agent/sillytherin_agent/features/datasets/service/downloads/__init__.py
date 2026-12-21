@@ -14,11 +14,13 @@ helpers) and one object per topic over it: `reading`, `requests`, `kaggle`, `del
 Kaggle import beside plain requests) one direct reference.
 """
 
+from sillytherin_agent.features.datasets.models import ClashChoice
 from sillytherin_agent.features.datasets.service.downloads.callbacks import (
     Announce,
     Approve,
     ApproveFolder,
     OpenFolder,
+    ResolveClash,
     Send,
 )
 from sillytherin_agent.features.datasets.service.downloads.constants import REF_PREFIXES
@@ -32,8 +34,10 @@ __all__ = [
     "Announce",
     "Approve",
     "ApproveFolder",
+    "ClashChoice",
     "DatasetService",
     "OpenFolder",
+    "ResolveClash",
     "Send",
     "human_size",
 ]
