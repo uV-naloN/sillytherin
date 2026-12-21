@@ -1,7 +1,8 @@
-"""Direct downloads: real files saved straight into the open folder, with no pool entry and no card."""
+"""Direct downloads: real files saved into the open folder or one inside it, with no pool entry and no card."""
 
 import os
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Generic
 
@@ -10,10 +11,12 @@ from sillytherin_agent.features.datasets.models import (
     DatasetPlan,
     DirectFile,
     DirectTarget,
+    PlannedFile,
 )
 from sillytherin_agent.features.datasets.repository import project_datasets as ds
 from sillytherin_agent.features.datasets.schemas import DirectStarted
 from sillytherin_agent.features.datasets.service.downloads.callbacks import (
+    ApproveFolder,
     PanelSnapshot,
 )
 from sillytherin_agent.features.datasets.service.downloads.constants import (
@@ -22,6 +25,10 @@ from sillytherin_agent.features.datasets.service.downloads.constants import (
     MB,
     NOTICE_MAX_CHARS,
     TEMP_SUFFIX,
+)
+from sillytherin_agent.features.datasets.service.downloads.folders import (
+    clean_folder,
+    resolve_folder,
 )
 from sillytherin_agent.features.datasets.service.downloads.jobs import Job
 from sillytherin_agent.features.datasets.service.downloads.sizes import human_size
@@ -51,6 +58,8 @@ class DirectDownloads(Generic[PanelSnapshot]):
         ref: str,
         files: list[str] | None,
         *,
+        folder: str | None = None,
+        approve_folder: ApproveFolder,
         pasted_links: frozenset[str] = frozenset(),
     ) -> DirectStarted:
         """Check, then queue one job; returns before any transfer ends. Nothing is written until every check has passed."""
@@ -61,6 +70,7 @@ class DirectDownloads(Generic[PanelSnapshot]):
         if is_link:
             links.require_pasted(source_id, pasted_links)
             links.refuse_file_options(files, False)
+        relative = clean_folder(folder)
         if self.state.open_folder is None:
             raise WorkspaceError(
                 ErrorCode.NOT_FOUND, "There is no open folder to save into."
@@ -86,17 +96,17 @@ class DirectDownloads(Generic[PanelSnapshot]):
             raise WorkspaceError(
                 ErrorCode.NO_PERMISSION, "The open folder can't be written to."
             ) from failure
-        target, skipped = self._target_for(plan, root, project_id, session_id)
-        if not target.files:
-            raise WorkspaceError(
-                ErrorCode.NO_FILES,
-                "Every file in this dataset is hidden (its name starts with a dot), so nothing was saved.",
-            )
-        self._check_free_names(target)
-        self._check_inside(target)
-        by_path = {ds.safe_relpath(f.path): f for f in plan.files}
-        planned = [by_path[f.path] for f in target.files]
-        self._check_space(sum(f.size for f in planned), planned, target)
+        prepare = partial(self._prepare, plan, root, relative, project_id, session_id)
+        target, planned, skipped = prepare()
+        if target.new_folder:
+            total = sum(f.size for f in planned)
+            if not await approve_folder(plan, target.label, len(planned), total):
+                raise WorkspaceError(
+                    ErrorCode.DECLINED,
+                    f"The user didn't approve creating {target.label}/, so nothing was downloaded.",
+                )
+            # files, shortcuts, space and job numbers may have changed while the question was open
+            target, planned, skipped = prepare()
         self.state.job_ids += 1
         job = Job(
             self.state.job_ids,
@@ -113,6 +123,7 @@ class DirectDownloads(Generic[PanelSnapshot]):
             "status": "downloading" if job.running else "queued",
             "download_bytes": job.total,
             "destination": target.label,
+            "new_folder": target.new_folder,
             "files": [
                 {"path": f"{target.label}/{os.path.basename(f.final)}", "size": p.size}
                 for f, p in list(zip(target.files, planned))[:FILES_LISTED_MAX]
@@ -123,11 +134,37 @@ class DirectDownloads(Generic[PanelSnapshot]):
             "note": DIRECT_STARTED_NOTE + (LINK_LICENCE_NOTE if is_link else ""),
         }
 
+    def _prepare(
+        self,
+        plan: DatasetPlan,
+        root: WorkspaceRoot,
+        relative: str,
+        project_id: str,
+        session_id: str,
+    ) -> tuple[DirectTarget, list[PlannedFile], int]:
+        """Every check before queueing; writes nothing."""
+        target, skipped = self._target_for(plan, root, relative, project_id, session_id)
+        if not target.files:
+            raise WorkspaceError(
+                ErrorCode.NO_FILES,
+                "Every file in this dataset is hidden (its name starts with a dot), so nothing was saved.",
+            )
+        self._check_free_names(target)
+        self._check_inside(target)
+        by_path = {ds.safe_relpath(f.path): f for f in plan.files}
+        planned = [by_path[f.path] for f in target.files]
+        self._check_space(sum(f.size for f in planned), planned, target)
+        return target, planned, skipped
+
     async def _announce_started(self, job: Job, target: DirectTarget) -> None:
         if self.state.announce is None:
             return
         names = ", ".join(os.path.basename(f.final) for f in target.files)
-        message = f"Downloading {target.name} ({human_size(job.total)}): {names}"
+        where = ""
+        if target.folder:
+            new = "new folder " if target.new_folder else ""
+            where = f" into {new}{target.label}/"
+        message = f"Downloading {target.name} ({human_size(job.total)}){where}: {names}"
         await self.state.announce(
             target.session_id,
             DownloadNotice(f"download-{job.id}", "started", message[:NOTICE_MAX_CHARS]),
@@ -137,11 +174,13 @@ class DirectDownloads(Generic[PanelSnapshot]):
         self,
         plan: DatasetPlan,
         root: WorkspaceRoot,
+        relative: str,
         project_id: str,
         session_id: str,
     ) -> tuple[DirectTarget, int]:
-        """The flattened files under the open folder, and how many hidden files were left out."""
+        """The flattened files under the chosen folder, and how many hidden files were left out."""
         root_real = os.path.realpath(root.path)
+        folder, is_new = resolve_folder(root_real, relative)
         job_id = self.state.job_ids + 1  # the job queued right after this check
         kept: list[DirectFile] = []
         skipped = 0
@@ -150,10 +189,17 @@ class DirectDownloads(Generic[PanelSnapshot]):
             if is_hidden_path(path):
                 skipped += 1
                 continue
-            final = os.path.join(root_real, PurePosixPath(path).name)
+            final = os.path.join(folder, PurePosixPath(path).name)
             kept.append(DirectFile(path, final, temp_name(final, job_id)))
         target = DirectTarget(
-            root_real, root.label, plan.name, project_id, session_id, kept
+            root_real,
+            f"{root.label}/{relative}" if relative else root.label,
+            plan.name,
+            project_id,
+            session_id,
+            kept,
+            folder=folder if relative else "",
+            new_folder=is_new,
         )
         return target, skipped
 
@@ -257,5 +303,5 @@ def discard(target: DirectTarget) -> None:
     for f in target.files:
         try:
             os.unlink(f.temp)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             pass

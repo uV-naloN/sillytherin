@@ -51,6 +51,8 @@ class DirectTarget:
     project_id: str
     session_id: str
     files: list[DirectFile]
+    folder: str = ""  # real path of the folder written into; "" = the root
+    new_folder: bool = False  # missing when asked for, so the user confirmed it
 
 
 @dataclass

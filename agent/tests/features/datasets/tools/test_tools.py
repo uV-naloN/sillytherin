@@ -22,9 +22,10 @@ from sillytherin_agent.features.datasets.tools import list as dataset_list
 from sillytherin_agent.features.datasets.tools import search
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.features.workspace.models import WorkspaceRoot
+from sillytherin_agent.features.workspace.rules import outside_error
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 from tests.conftest import FakeDatasetService, FakeFreeDisk, fake_lookup
-from tests.fakes.chat import FakeChatState, in_chat
+from tests.fakes.chat import FakeAsker, FakeChatState, in_chat
 from tests.fakes.tool_calls import call_tool, failure_text, fake_services
 
 
@@ -60,6 +61,7 @@ DIRECT_STARTED = {
     "status": "downloading",
     "download_bytes": 1000,
     "destination": ".",
+    "new_folder": False,
     "files": [
         {"path": "./train.csv", "size": 600},
         {"path": "./test.csv", "size": 400},
@@ -596,12 +598,12 @@ def test_look_first_check_still_applies() -> None:
     assert svc.calls == []
 
 
-def test_folder_argument_is_rejected() -> None:
+def test_update_argument_is_rejected() -> None:
     svc = FakeDatasetService()
     result = run(
         call_tool(
             dataset_download.dataset_download,
-            {"ref": "hf:org/name", "folder": "x", "update": True},
+            {"ref": "hf:org/name", "update": True},
             fake_services(datasets=svc, project_id="p1", session_id="s1"),
         )
     )
@@ -621,3 +623,86 @@ def test_name_taken_becomes_tool_error() -> None:
     )
     data = json.loads(failure_text(result))
     assert data["error"] == "NAME_TAKEN" and data["taken"] == ["train.csv"]
+
+
+# ---- Downloading into a named folder · tool
+
+
+def test_folder_is_passed_to_service() -> None:
+    svc = FakeDatasetService()
+    svc.direct_started = DIRECT_STARTED
+    result = run(
+        call_tool(
+            dataset_download.dataset_download,
+            {"ref": "hf:org/name", "folder": "ABC"},
+            fake_services(datasets=svc, project_id="p1", session_id="s1"),
+        )
+    )
+    assert result.status != "error"
+    assert svc.folders == ["ABC"]
+
+
+def test_step_line_names_new_folder() -> None:
+    started = {
+        **DIRECT_STARTED,
+        "new_folder": True,
+        "destination": "./ABC",
+        "files": [{"path": "./ABC/train.csv", "size": 600}],
+    }
+    assert "new folder ./ABC/" in dataset_download.direct_started_line(started)
+
+
+def test_folder_refusal_becomes_tool_error() -> None:
+    svc = FakeDatasetService()
+    svc.error = outside_error()
+    result = run(
+        call_tool(
+            dataset_download.dataset_download,
+            {"ref": "hf:org/name", "folder": "../x"},
+            fake_services(datasets=svc, project_id="p1", session_id="s1"),
+        )
+    )
+    data = json.loads(failure_text(result))
+    assert data["error"] == "NO_PERMISSION"
+    assert data["message"] == "No permission: that path is outside the open folder."
+
+
+def test_new_folder_question() -> None:
+    plan = DatasetPlan(
+        "huggingface", "org/name", "titanic", "1" * 40, "https://x.test", "mit", []
+    )
+    asker = FakeAsker(answer="download")
+    with in_chat(asker=asker):
+        accepted = asyncio.run(dataset_download.ask_new_folder(plan, "./ABC", 2, 16))
+    question, choices = asker.asked[0]
+    assert accepted is True
+    assert "download titanic from Hugging Face into a new folder ./ABC/:" in question
+    assert "*" not in question and "`" not in question
+    assert [choice.id for choice in choices] == ["download", "skip"]
+
+
+@pytest.mark.parametrize("answer", ["skip", None])
+def test_new_folder_question_not_accepted(answer) -> None:
+    plan = DatasetPlan(
+        "huggingface", "org/name", "titanic", "1" * 40, "https://x.test", "mit", []
+    )
+    asker = FakeAsker(answer=answer)
+    with in_chat(asker=asker):
+        accepted = asyncio.run(dataset_download.ask_new_folder(plan, "./ABC", 2, 16))
+    assert accepted is False
+
+
+def test_new_folder_question_for_a_link_names_no_source() -> None:
+    plan = DatasetPlan(
+        "link",
+        "https://x.test/iris.csv",
+        "iris.csv",
+        "",
+        "https://x.test/iris.csv",
+        None,
+        [],
+    )
+    asker = FakeAsker(answer="skip")
+    with in_chat(asker=asker):
+        asyncio.run(dataset_download.ask_new_folder(plan, "./ABC", 1, 16))
+    assert "download iris.csv into a new folder ./ABC/:" in asker.asked[0][0]

@@ -17,6 +17,7 @@ Kaggle import beside plain requests) one direct reference.
 from sillytherin_agent.features.datasets.service.downloads.callbacks import (
     Announce,
     Approve,
+    ApproveFolder,
     OpenFolder,
     Send,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "REF_PREFIXES",
     "Announce",
     "Approve",
+    "ApproveFolder",
     "DatasetService",
     "OpenFolder",
     "Send",

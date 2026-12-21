@@ -26,6 +26,9 @@ from sillytherin_agent.features.datasets.service.downloads.direct import (
     discard,
     publish_all,
 )
+from sillytherin_agent.features.datasets.service.downloads.folders import (
+    make_folder,
+)
 from sillytherin_agent.features.datasets.service.downloads.state import DatasetState
 from sillytherin_agent.features.kaggle.models import (
     KaggleFileDownload,
@@ -220,6 +223,8 @@ class DatasetTransfers(Generic[PanelSnapshot]):
         target = job.direct
         assert target is not None
         try:
+            if target.folder:
+                make_folder(target.root, target.folder, may_create=target.new_folder)
             async with self.state.client_factory() as client:
                 for planned, f in zip(job.files, target.files):
                     temp = Path(f.temp)
@@ -239,6 +244,8 @@ class DatasetTransfers(Generic[PanelSnapshot]):
                             on_bytes=lambda n: self._on_bytes(job, n),
                             stall_timeout=self.state.settings.stall_timeout_seconds,
                         )
+            if target.folder:
+                make_folder(target.root, target.folder, may_create=False)
             publish_all(target)
         except WorkspaceError as e:
             return e.message

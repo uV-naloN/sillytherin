@@ -100,7 +100,7 @@ TOOL_CASES = (
     ),
     (
         dataset_download.dataset_download,
-        {"ref": "hf:org/name", "files": ["*.csv"]},
+        {"ref": "hf:org/name", "files": ["*.csv"], "folder": None},
     ),
     (dataset_list.dataset_list, {}),
     (dataset_delete.dataset_delete, {"dataset_id": "hf-org--name"}),
@@ -212,7 +212,7 @@ def test_native_tool_optional_args_keep_existing_defaults(
     invoke_native(dataset_describe.dataset_describe, {"dataset_id": DATASET})
     assert calls == [
         ("dataset_search", {"query": "iris", "task": "", "language": ""}),
-        ("dataset_download", {"ref": REF, "files": None}),
+        ("dataset_download", {"ref": REF, "files": None, "folder": None}),
         ("dataset_describe", {"dataset_id": DATASET, "description": None}),
     ]
 
@@ -563,6 +563,8 @@ class ApprovalDatasets(FakeDatasetService):
         ref: str,
         files: list[str] | None = None,
         *,
+        folder: str | None = None,
+        approve_folder: object = None,
         pasted_links: frozenset[str] = frozenset(),
     ) -> dict:
         self.mutations.append(("download", project_id, ref))

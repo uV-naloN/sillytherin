@@ -43,6 +43,7 @@ from sillytherin_agent.features.datasets.service.created_files import CreatedDat
 from sillytherin_agent.features.datasets.service.downloads import (
     Announce,
     Approve,
+    ApproveFolder,
     DatasetService,
     OpenFolder,
     Send,
@@ -287,6 +288,7 @@ class TurnToolContext:
     ]  # links the user really pasted; only these may be downloaded
     approve_run: ApproveRun
     approve_download: Approve
+    approve_folder: ApproveFolder
     confirm_retry: ConfirmRetry
     approve_delete: ApproveDelete
     looked: ChatLooks  # undescribed datasets the assistant looked at in this chat
@@ -323,6 +325,7 @@ def build_tool_context_factory(
             approve_run=notebook_run.ask_approval,
             users_notebook=page_notebook is not None,
             approve_download=dataset_download.ask_approval,
+            approve_folder=dataset_download.ask_new_folder,
             confirm_retry=dataset_download.ask_retry,
             approve_delete=dataset_delete.ask_approval,
             looked=looked,

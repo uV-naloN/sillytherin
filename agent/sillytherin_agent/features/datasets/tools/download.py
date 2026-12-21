@@ -2,7 +2,7 @@
 
 Quick checks happen here; the transfer runs in the background and the tool
 returns at once. The files are saved as normal files, with no question first.
-Unknown arguments are rejected, so the model can't pick a folder.
+A folder the user names must be inside the open folder; creating a missing one is confirmed first.
 """
 
 import json
@@ -47,6 +47,7 @@ MAX_PATTERNS = 20
 PATTERN_MAX_CHARS = 200
 SOURCE_NAMES = {"huggingface": "Hugging Face", "zenodo": "Zenodo"}
 PATHS_SHOWN = 5  # file paths named in the step text
+FOLDER_MAX_CHARS = 1000
 
 
 def step_title(args: dict) -> str:
@@ -89,6 +90,21 @@ async def ask_approval(plan: DatasetPlan, download_bytes: int) -> bool:
     question = (
         f"The assistant wants to download **{plan.name}** from {SOURCE_NAMES.get(plan.source, plan.source)}: "
         f"{count:,} file{'s' if count != 1 else ''}, **{human_size(download_bytes)}**.\n\n"
+        f"Licence: {plan.license or 'not stated'} · {plan.url}"
+    )
+    return await ask_choice(question, DOWNLOAD_OR_SKIP, DOWNLOAD_CHOICE)
+
+
+async def ask_new_folder(
+    plan: DatasetPlan, label: str, count: int, download_bytes: int
+) -> bool:
+    """Download / Skip for a download that creates a folder; False on Skip or timeout."""
+    # plain words: the chat window shows the question as it is, without Markdown
+    source = SOURCE_NAMES.get(plan.source)
+    from_source = f" from {source}" if source else ""
+    question = (
+        f"The assistant wants to download {plan.name}{from_source} into a new folder {label}/: "
+        f"{count:,} file{'s' if count != 1 else ''}, {download_size_text(download_bytes)}.\n\n"
         f"Licence: {plan.license or 'not stated'} · {plan.url}"
     )
     return await ask_choice(question, DOWNLOAD_OR_SKIP, DOWNLOAD_CHOICE)
@@ -185,6 +201,8 @@ def direct_started_line(started: DirectStarted) -> str:
     shown = ", ".join(paths[:PATHS_SHOWN])
     more = len(paths) - PATHS_SHOWN
     where = f"{shown} and {more} more" if more > 0 else shown
+    if started["new_folder"]:
+        where = f"new folder {started['destination']}/: {where}"
     if started["status"] == "queued":
         return f"Queued ({size}) → {where}"
     return f"Downloading in the background ({size}) → {where}"
@@ -198,6 +216,11 @@ class DatasetDownloadArguments(ToolArguments):
         default=None,
         description="At most 20 file names or patterns. Omit to use all files.",
     )
+    folder: str | None = Field(
+        default=None,
+        max_length=FOLDER_MAX_CHARS,
+        description="Folder inside the open folder, such as data/raw. Only when the user names one.",
+    )
 
 
 @tool(
@@ -209,6 +232,7 @@ async def dataset_download(
     ref: str,
     runtime: ToolRuntime[DatasetToolContext],
     files: list[str] | None = None,
+    folder: str | None = None,
     *,
     datasets: DatasetAccess | None = None,
 ) -> tuple[str, str]:
@@ -216,8 +240,9 @@ async def dataset_download(
 
     Pass its `ref` or an HTTPS link to a data file that the user pasted into the chat. Never pass a link from
     anywhere else: show it to the user and ask them to paste it if they want it. A link has no licence information;
-    don't state one. The files are saved straight into the open folder as normal files, all at the top level under
-    their own names; hidden files (names starting with a dot) are skipped. Nothing is overwritten: when a name is
+    don't state one. The files are saved straight into the open folder as normal files, under their own names, at the
+    top level or in `folder` when the user names one; a missing folder is created after the user confirms, so don't
+    ask about it in the chat; hidden files (names starting with a dot) are skipped. Nothing is overwritten: when a name is
     taken, or two files of the dataset would share one name, nothing is downloaded and you get the reason. Tell the
     user in the chat and ask what to do; if they want to go on, call again with a narrower `files` pattern.
     Returns at once with the paths; you'll be told when it's done, so don't read the files before then. Use `files`
@@ -238,6 +263,8 @@ async def dataset_download(
             session_id,
             ref,
             files,
+            folder=folder,
+            approve_folder=services.approve_folder,
             pasted_links=services.pasted_links,
         )
     except WorkspaceError as error:
