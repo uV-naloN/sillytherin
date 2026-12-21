@@ -1,6 +1,7 @@
 """Background dataset downloads for projects.
 
-Quick checks run inside the tool call (ref, catalog, pool, disk, Download/Skip). Data already in
+Quick checks run inside the tool call (ref, catalog, pool, disk). A dataset_download saves straight into the
+open folder (`direct`); the pool path below is kept for the Kaggle panel import. Data already in
 the shared pool is linked at once; the rest is fetched later on one app-wide queue with
 `parallel_downloads` slots. A job fills one pool entry and serves every project waiting for those
 files; each waiting project keeps its own dataset id and chat. When a job ends it pushes panel
@@ -14,7 +15,9 @@ Kaggle import beside plain requests) one direct reference.
 """
 
 from sillytherin_agent.features.datasets.service.downloads.callbacks import (
+    Announce,
     Approve,
+    OpenFolder,
     Send,
 )
 from sillytherin_agent.features.datasets.service.downloads.constants import REF_PREFIXES
@@ -23,4 +26,12 @@ from sillytherin_agent.features.datasets.service.downloads.dataset_service impor
 )
 from sillytherin_agent.features.datasets.service.downloads.sizes import human_size
 
-__all__ = ["REF_PREFIXES", "Approve", "DatasetService", "Send", "human_size"]
+__all__ = [
+    "REF_PREFIXES",
+    "Announce",
+    "Approve",
+    "DatasetService",
+    "OpenFolder",
+    "Send",
+    "human_size",
+]

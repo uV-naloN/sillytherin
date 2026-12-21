@@ -4,6 +4,7 @@
 import type { TranslationBundle } from '@jupyterlab/translation';
 import { ActivityGroup } from './activity';
 import { AgentClient } from './client';
+import { showDownloadNotice } from './downloadtoasts';
 import type { NotebookBridge } from './notebookbridge';
 import { replay, setShown } from './motion';
 import { ModelPicker } from './modelpicker';
@@ -353,7 +354,7 @@ export class AgentWindow {
         'div',
         'jp-AgentWindow-empty-text',
         this._trans.__(
-          'I can read this notebook, add cells and run them. You approve anything that changes your files or data.'
+          'I can read this notebook, add cells, run them and download datasets into this folder. I ask before running risky code or deleting a dataset.'
         )
       )
     );
@@ -600,6 +601,9 @@ export class AgentWindow {
         break;
       case 'toast':
         this._addLine('notice', event.text ?? '', event.kind);
+        break;
+      case 'download.notice':
+        showDownloadNotice(event);
         break;
       case 'error':
         delete this._messages.dataset.switching;

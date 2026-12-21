@@ -22,13 +22,16 @@ from sillytherin_agent.features.datasets.schemas import (
     DatasetProps,
     DatasetRecordView,
     DeleteResult,
+    DirectStarted,
     DownloadStarted,
 )
 from sillytherin_agent.features.datasets.service.created_files import CreatedDatasets
 from sillytherin_agent.features.datasets.service.downloads.callbacks import (
+    Announce,
     Approve,
     FreeBytes,
     Notify,
+    OpenFolder,
     PanelSnapshot,
     PropsFor,
     Resolve,
@@ -40,6 +43,9 @@ from sillytherin_agent.features.datasets.service.downloads.constants import (
 )
 from sillytherin_agent.features.datasets.service.downloads.deletion import (
     DatasetDeletion,
+)
+from sillytherin_agent.features.datasets.service.downloads.direct import (
+    DirectDownloads,
 )
 from sillytherin_agent.features.datasets.service.downloads.jobs import (
     Job,
@@ -92,6 +98,8 @@ class DatasetService(Generic[PanelSnapshot]):
         pool: DatasetPool | None = None,
         created: CreatedDatasets | None = None,
         views: ProjectViews | None = None,
+        open_folder: OpenFolder | None = None,
+        announce: Announce | None = None,
     ) -> None:
         self.state = DatasetState(
             settings=settings,
@@ -107,10 +115,13 @@ class DatasetService(Generic[PanelSnapshot]):
             pool=pool,
             created=created,
             views=views,
+            open_folder=open_folder,
+            announce=announce,
         )
         self.transfers = DatasetTransfers(self.state)
         self.requests = DownloadRequests(self.state, schedule=self.transfers.schedule)
         self.deletion = DatasetDeletion(self.state, schedule=self.transfers.schedule)
+        self.direct = DirectDownloads(self.state, schedule=self.transfers.schedule)
         self.kaggle = KaggleImports(
             self.state, schedule=self.transfers.schedule, requests=self.requests
         )
@@ -188,6 +199,19 @@ class DatasetService(Generic[PanelSnapshot]):
             update,
             approve=approve,
             pasted_links=pasted_links,
+        )
+
+    async def request_direct(
+        self,
+        project_id: str,
+        session_id: str,
+        ref: str,
+        files: list[str] | None = None,
+        *,
+        pasted_links: frozenset[str] = frozenset(),
+    ) -> DirectStarted:
+        return await self.direct.request(
+            project_id, session_id, ref, files, pasted_links=pasted_links
         )
 
     async def request_kaggle_import(

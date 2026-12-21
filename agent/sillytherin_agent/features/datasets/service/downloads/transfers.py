@@ -4,6 +4,7 @@ import asyncio
 import contextvars
 import errno
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Generic
@@ -21,6 +22,10 @@ from sillytherin_agent.features.datasets.repository.pool import (
     find_pool_file,
     list_ready_paths,
 )
+from sillytherin_agent.features.datasets.service.downloads.direct import (
+    discard,
+    publish_all,
+)
 from sillytherin_agent.features.datasets.service.downloads.state import DatasetState
 from sillytherin_agent.features.kaggle.models import (
     KaggleFileDownload,
@@ -28,6 +33,7 @@ from sillytherin_agent.features.kaggle.models import (
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.shared.clock import utc_now
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
+from sillytherin_agent.shared.ui import DownloadNotice
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +42,7 @@ from sillytherin_agent.features.datasets.service.downloads.callbacks import (
 )
 from sillytherin_agent.features.datasets.service.downloads.constants import (
     MB,
+    NOTICE_MAX_CHARS,
     STOPPED_DURING_DOWNLOAD,
 )
 from sillytherin_agent.features.datasets.service.downloads.jobs import Job
@@ -123,7 +130,7 @@ class DatasetTransfers(Generic[PanelSnapshot]):
                 job.kaggle.selection.account_generation
             )
         job.done_bytes += n
-        free = self.state.free_bytes(self.state.root)
+        free = self.state.folder_free_bytes(job)
         if free <= self.state.settings.min_free_disk_mb * MB:
             raise WorkspaceError(ErrorCode.DOWNLOAD_FAILED, "disk full")
         now = time.monotonic()
@@ -135,6 +142,9 @@ class DatasetTransfers(Generic[PanelSnapshot]):
 
     async def _run_job(self, job: Job) -> None:
         """Stream into .dataset-partial/job-<n>/, verify, move into the pool entry, link, push, message, note."""
+        if job.direct is not None:
+            await self._run_direct_job(job)
+            return
         error: str | None = None
         try:
             await self.state.push_all(job.waiters)
@@ -190,6 +200,84 @@ class DatasetTransfers(Generic[PanelSnapshot]):
             except OSError:
                 await self._finish_failed(job, "Couldn't link the downloaded files.")
         self.schedule()
+
+    async def _run_direct_job(self, job: Job) -> None:
+        error: str | None = None
+        try:
+            error = await self._run_direct(job)
+        except asyncio.CancelledError:
+            if job.cancelled:
+                return  # close() clears the queue
+            raise
+        finally:
+            if job in self.state.jobs:
+                self.state.jobs.remove(job)
+        await self._finish_direct(job, error)
+        self.schedule()
+
+    async def _run_direct(self, job: Job) -> str | None:
+        """Stream every file to its temp name, verify, publish together; the error text, or None. Always discards the temps."""
+        target = job.direct
+        assert target is not None
+        try:
+            async with self.state.client_factory() as client:
+                for planned, f in zip(job.files, target.files):
+                    temp = Path(f.temp)
+                    if job.is_link:
+                        planned.size = await links.stream_link_file(
+                            planned,
+                            temp,
+                            client=client,
+                            on_bytes=lambda n: self._on_bytes(job, n),
+                            stall_timeout=self.state.settings.stall_timeout_seconds,
+                        )
+                    else:
+                        await stream_file(
+                            planned,
+                            temp,
+                            client=client,
+                            on_bytes=lambda n: self._on_bytes(job, n),
+                            stall_timeout=self.state.settings.stall_timeout_seconds,
+                        )
+            publish_all(target)
+        except WorkspaceError as e:
+            return e.message
+        except OSError as e:
+            if e.errno == errno.ENOSPC:
+                return "disk full"
+            self._log_download_failure(job, e)
+            return "couldn't write the files (see the app log)"
+        except Exception as failure:  # noqa: BLE001 - Unexpected job failures must still release the queue slot.
+            self._log_download_failure(job, failure)
+            return "unexpected error (see the app log)"
+        finally:
+            discard(target)
+        return None
+
+    async def _finish_direct(self, job: Job, error: str | None) -> None:
+        """Announce done or failed to the starting chat and leave the next-turn note when it was delivered."""
+        target = job.direct
+        if target is None or self.state.announce is None:
+            return
+        paths = [f"{target.label}/{os.path.basename(f.final)}" for f in target.files]
+        if error is None:
+            message = f"Downloaded {target.name} ({human_size(job.total)}) to {', '.join(paths)}."
+            note = f"- {target.name}: downloaded to {', '.join(paths)}"
+            state = "done"
+        else:
+            message = f"Download of {target.name} failed: {error}"
+            note = f"- {target.name}: failed ({error[:200]})"
+            state = "failed"
+        notice = DownloadNotice(f"download-{job.id}", state, message[:NOTICE_MAX_CHARS])
+        try:
+            delivered = await self.state.announce(target.session_id, notice)
+        except Exception:
+            log.exception(
+                "Couldn't announce the download to chat %s", target.session_id
+            )
+            return
+        if delivered:
+            self.state.chat_notes.note(target.session_id, note)
 
     @staticmethod
     def _log_download_failure(job: Job, failure: Exception) -> None:

@@ -41,8 +41,10 @@ from sillytherin_agent.features.datasets.clients.links import find_pasted_links
 from sillytherin_agent.features.datasets.models import DatasetsSettings
 from sillytherin_agent.features.datasets.service.created_files import CreatedDatasets
 from sillytherin_agent.features.datasets.service.downloads import (
+    Announce,
     Approve,
     DatasetService,
+    OpenFolder,
     Send,
 )
 from sillytherin_agent.features.datasets.tools import delete as dataset_delete
@@ -404,6 +406,8 @@ def build_workspace_runtime(
     send: Send,
     *,
     build_kernels: KernelFactory = KernelRegistry,
+    open_folder: OpenFolder | None = None,
+    announce: Announce | None = None,
 ) -> WorkspaceRuntime:
     panels = PanelRegistry()
     run_locks = ProjectRunLocks()
@@ -420,6 +424,8 @@ def build_workspace_runtime(
         notify=panels.push,
         send=send,
         created=created,
+        open_folder=open_folder,
+        announce=announce,
     )
     kernels = build_kernels(root=root, before_start=datasets.sync_view)
     notebook = NotebookService(
@@ -455,6 +461,12 @@ def build_app_container(
     chats = ChatRegistry(
         partial(switches_for, llm=llm_provider), partial(pickers_for, llm=llm_provider)
     )
+    workspace_files = WorkspaceFiles(
+        app_config.workspaces_dir,
+        workspace_dir,
+        app_config.workspace_read_max_bytes,
+        app_config.workspace_scan_max_bytes,
+    )
     workspace = build_workspace_runtime(
         app_config.workspaces_dir,
         DatasetsSettings(
@@ -465,6 +477,8 @@ def build_app_container(
             stall_timeout_seconds=app_config.datasets_stall_timeout_seconds,
         ),
         chats.send,
+        open_folder=workspace_files.root_for,
+        announce=chats.announce,
     )
     kaggle_account = KaggleAccountService(
         token_file=TokenFile(app_config.kaggle_token_file),
@@ -504,12 +518,7 @@ def build_app_container(
         openrouter_key=partial(provider_keys.key_for, "openrouter"),
         search=search,
         llm=llm_provider,
-        workspace=WorkspaceFiles(
-            app_config.workspaces_dir,
-            workspace_dir,
-            app_config.workspace_read_max_bytes,
-            app_config.workspace_scan_max_bytes,
-        ),
+        workspace=workspace_files,
     )
     run_reply = partial(run_turn, services=turn_services)
     saved_chats = SqlSavedChats(app_config.workspaces_dir, utc_now)

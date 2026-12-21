@@ -28,6 +28,10 @@ class ChatNotes:
         if was_sent:
             self.pending_lines.setdefault(session_id, []).append(note)
 
+    def note(self, session_id: str, note: str) -> None:
+        """Leave a next-turn note without a chat message (the toast was the message)."""
+        self.pending_lines.setdefault(session_id, []).append(note)
+
     def take(self, session_id: str) -> str | None:
         lines = self.pending_lines.pop(session_id, None)
         if not lines:

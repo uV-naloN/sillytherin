@@ -19,6 +19,7 @@ from sillytherin_agent.api.frames import (
     AskClosed,
     AskOpened,
     ChatMessage,
+    DownloadNoticeEvent,
     GroupDone,
     GroupLabel,
     KaggleDownloadAskOpened,
@@ -43,7 +44,13 @@ from sillytherin_agent.features.kaggle.service import (
     SignInPopupState,
 )
 from sillytherin_agent.features.notebook.schemas import NotebookProps
-from sillytherin_agent.shared.ui import Choice, Picker, SettingSwitch, ToastKind
+from sillytherin_agent.shared.ui import (
+    Choice,
+    DownloadNotice,
+    Picker,
+    SettingSwitch,
+    ToastKind,
+)
 
 PROMPT_ID_BYTES = (
     16  # prompt ids are unguessable, so one chat can't answer another's prompt
@@ -326,6 +333,14 @@ class SocketChatPoster:
 
     async def post(self, text: str) -> None:
         await self._sender.send(ChatMessage(text=text))
+
+    async def show_download(self, notice: DownloadNotice) -> None:
+        """Send one toast update for a download into the open folder."""
+        await self._sender.send(
+            DownloadNoticeEvent(
+                id=notice.id, state=notice.state, message=notice.message
+            )
+        )
 
 
 class SocketChatListSink:

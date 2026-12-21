@@ -71,6 +71,17 @@ class DownloadStarted(TypedDict):
     from_pool: bool  # files were linked from the pool; nothing fetched for them
 
 
+class DirectStarted(TypedDict):
+    status: DatasetStatus  # queued / downloading
+    download_bytes: int  # sum of the planned file sizes
+    destination: str  # "." or "/work"
+    files: list[FileView]  # at most 100, paths like ./train.csv
+    skipped_hidden: int  # files left out because a name starts with "."
+    license: str | None  # None for a pasted link
+    url: str
+    note: str  # tells the model the files are saved straight into the open folder
+
+
 class DatasetRecordView(TypedDict):
     dataset_id: str
     name: str

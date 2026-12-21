@@ -33,6 +33,27 @@ class PlannedFile:
 
 
 @dataclass
+class DirectFile:
+    """One file of a direct download, flattened into the open folder."""
+
+    path: str  # path inside the dataset (safe_relpath)
+    final: str  # the open folder + the file's base name
+    temp: str  # hidden temp path beside `final`
+
+
+@dataclass
+class DirectTarget:
+    """Where one direct download writes, resolved once before anything is written."""
+
+    root: str  # realpath of the open folder; never sent to the model
+    label: str  # what the model sees instead: "." or "/work"
+    name: str  # dataset name for messages
+    project_id: str
+    session_id: str
+    files: list[DirectFile]
+
+
+@dataclass
 class DatasetPlan:
     source: Source
     source_id: str  # HF repo id / Zenodo record id

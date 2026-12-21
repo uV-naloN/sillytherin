@@ -83,7 +83,7 @@ from tests.fakes.tool_calls import (
     fake_services,
     tool_defined_in,
 )
-from tests.features.datasets.tools.test_tools import STARTED, view
+from tests.features.datasets.tools.test_tools import DIRECT_STARTED, view
 
 TOOL_CASES = (
     (web_search.web_search, {"query": "iris"}),
@@ -100,7 +100,7 @@ TOOL_CASES = (
     ),
     (
         dataset_download.dataset_download,
-        {"ref": "hf:org/name", "files": ["*.csv"], "update": True},
+        {"ref": "hf:org/name", "files": ["*.csv"]},
     ),
     (dataset_list.dataset_list, {}),
     (dataset_delete.dataset_delete, {"dataset_id": "hf-org--name"}),
@@ -212,7 +212,7 @@ def test_native_tool_optional_args_keep_existing_defaults(
     invoke_native(dataset_describe.dataset_describe, {"dataset_id": DATASET})
     assert calls == [
         ("dataset_search", {"query": "iris", "task": "", "language": ""}),
-        ("dataset_download", {"ref": REF, "files": None, "update": False}),
+        ("dataset_download", {"ref": REF, "files": None}),
         ("dataset_describe", {"dataset_id": DATASET, "description": None}),
     ]
 
@@ -556,21 +556,17 @@ class ApprovalDatasets(FakeDatasetService):
             [],
         )
 
-    async def request(
+    async def request_direct(
         self,
         project_id: str,
         session_id: str,
         ref: str,
         files: list[str] | None = None,
-        update: bool = False,
         *,
-        approve,
         pasted_links: frozenset[str] = frozenset(),
     ) -> dict:
-        if not await approve(self.plan, 300_000_000):
-            raise WorkspaceError(ErrorCode.DECLINED, "Download declined.")
         self.mutations.append(("download", project_id, ref))
-        return STARTED
+        return DIRECT_STARTED
 
     def describe(self, project_id: str, dataset_id: str) -> dict:
         if (project_id, dataset_id) != (PROJECT, DATASET):
@@ -614,7 +610,6 @@ def scoped_tools(
     "module,args,choice",
     [
         (notebook_run, {"code": RISKY_CODE}, "run"),
-        (dataset_download, {"ref": REF}, "download"),
         (dataset_delete, {"dataset_id": DATASET}, "delete"),
     ],
 )
@@ -641,6 +636,18 @@ def test_native_tools_preserve_project_and_approval_boundaries(
         assert scoped_tools.datasets.mutations == [
             (choice, PROJECT, args.get("ref") or args["dataset_id"])
         ]
+
+
+def test_native_download_runs_in_the_chat_project_without_asking(
+    turn_services, scoped_tools: ScopedTools
+) -> None:
+    asker = FakeAsker(None)
+    with in_chat(scoped_tools.chat, asker=asker):
+        result = invoke_native(
+            dataset_download.dataset_download, {"ref": REF}, turn_services
+        )
+    assert result.status == "success" and not asker.asked
+    assert scoped_tools.datasets.mutations == [("download", PROJECT, REF)]
 
 
 @pytest.mark.parametrize(
@@ -677,8 +684,6 @@ def test_native_call_cannot_approve_itself(
     [
         (notebook_run, {"code": RISKY_CODE}, "skip"),
         (notebook_run, {"code": RISKY_CODE}, None),
-        (dataset_download, {"ref": REF}, "skip"),
-        (dataset_download, {"ref": REF}, None),
         (dataset_delete, {"dataset_id": DATASET}, "keep"),
         (dataset_delete, {"dataset_id": DATASET}, None),
     ],

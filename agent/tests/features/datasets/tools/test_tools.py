@@ -21,6 +21,7 @@ from sillytherin_agent.features.datasets.tools import download as dataset_downlo
 from sillytherin_agent.features.datasets.tools import list as dataset_list
 from sillytherin_agent.features.datasets.tools import search
 from sillytherin_agent.features.projects import service as project_service
+from sillytherin_agent.features.workspace.models import WorkspaceRoot
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 from tests.conftest import FakeDatasetService, FakeFreeDisk, fake_lookup
 from tests.fakes.chat import FakeChatState, in_chat
@@ -52,6 +53,21 @@ STARTED = {
     "url": "https://huggingface.co/datasets/org/name",
     "note": "Downloading in the background. The user can keep chatting; you'll be told when it's ready. Don't read the files until then.",
     "from_pool": False,
+}
+
+
+DIRECT_STARTED = {
+    "status": "downloading",
+    "download_bytes": 1000,
+    "destination": ".",
+    "files": [
+        {"path": "./train.csv", "size": 600},
+        {"path": "./test.csv", "size": 400},
+    ],
+    "skipped_hidden": 0,
+    "license": "mit",
+    "url": "https://huggingface.co/datasets/org/name",
+    "note": "Downloading in the background. The files are saved straight into the user's open folder, not as a dataset card. You'll be told when it's done. Don't read the files until then.",
 }
 
 
@@ -92,7 +108,7 @@ def test_download_tool_returns_before_download_ends():
     # Changed: job never finishes · Then: downloading, future /work paths, "don't read yet" note
     # Demonstrates: the chat isn't blocked
     svc = FakeDatasetService()
-    svc.started = STARTED
+    svc.direct_started = DIRECT_STARTED
     result = run(
         call_tool(
             dataset_download.dataset_download,
@@ -103,12 +119,10 @@ def test_download_tool_returns_before_download_ends():
         )
     )
     data = json.loads(result.content)
-    assert data["status"] == "downloading" and data["files"][0]["path"].startswith(
-        "/work/datasets/"
-    )
+    assert data["status"] == "downloading" and data["files"][0]["path"] == "./train.csv"
     assert "Don't read the files until then" in data["note"]
     assert "Downloading in the background" in result.artifact
-    assert svc.calls == [("request", "p1", "s1", "hf:org/name", ["*.csv"], False)]
+    assert svc.calls == [("request_direct", "p1", "s1", "hf:org/name", ["*.csv"])]
 
 
 def test_list_tool_shows_status_and_progress():
@@ -352,12 +366,15 @@ def link_service(tmp_path, site):
         parallel_downloads=0,
         stall_timeout_seconds=0.2,
     )
+    lab = tmp_path / "lab"
+    lab.mkdir()
     return DatasetService(
         settings=settings,
         root=root,
         free_bytes=FakeFreeDisk(10**12),
         client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(site)),
         progress_interval=0,
+        open_folder=lambda project_id: WorkspaceRoot(lab, "."),
     )
 
 
@@ -400,15 +417,13 @@ def refused_code(go) -> str:
 
 
 def test_pasted_link_is_downloaded(monkeypatch, tmp_path):
-    # Then: a DownloadStarted result
+    # Then: a DirectStarted result
     # Demonstrates: a pasted link is downloaded
     go, _svc, _site = download_with_history(monkeypatch, tmp_path, PASTED_LINK)
     result = run(go())
     started = json.loads(result.content)
-    assert (
-        started["dataset_id"] == "link-example-org--iris-csv"
-        and started["status"] == "queued"
-    )
+    assert started["status"] == "queued" and started["destination"] == "."
+    assert started["files"][0]["path"] == "./iris.csv"
     assert "No licence is known" in started["note"]
 
 
@@ -489,12 +504,10 @@ def test_unknown_size_download_says_size_unknown():
     # Then: the chat line says "size unknown", not "0 B"
     # Demonstrates: an unknown size is never shown as an empty file
     svc = FakeDatasetService()
-    svc.started = {
-        **STARTED,
-        "dataset_id": "link-example-org--iris-csv",
-        "size_bytes": 0,
+    svc.direct_started = {
+        **DIRECT_STARTED,
         "download_bytes": 0,
-        "path": "/work/datasets/link-example-org--iris-csv",
+        "files": [{"path": "./iris.csv", "size": 0}],
     }
     result = run(
         call_tool(
@@ -506,8 +519,7 @@ def test_unknown_size_download_says_size_unknown():
         )
     )
     assert (
-        result.artifact
-        == "Downloading in the background (size unknown) → `/work/datasets/link-example-org--iris-csv/`"
+        result.artifact == "Downloading in the background (size unknown) → ./iris.csv"
     )
 
 
@@ -536,3 +548,76 @@ def test_bound_dataset_list_uses_the_configured_service() -> None:
     configured_datasets.list_for_model.assert_called_once_with("analysis")
     carried_datasets.list_for_model.assert_not_called()
     assert json.loads(result.content) == {"datasets": []}
+
+
+# ---- Direct download through the tool
+# Baseline: fake_services with FakeDatasetService.request_direct returning a DirectStarted
+
+
+def test_download_calls_request_direct() -> None:
+    svc = FakeDatasetService()
+    svc.direct_started = DIRECT_STARTED
+    result = run(
+        call_tool(
+            dataset_download.dataset_download,
+            {"ref": "hf:org/name"},
+            fake_services(datasets=svc, project_id="p1", session_id="s1"),
+        )
+    )
+    assert svc.calls == [("request_direct", "p1", "s1", "hf:org/name", None)]
+    assert result.artifact.startswith("Downloading in the background")
+
+
+def test_started_line_shows_destination() -> None:
+    assert dataset_download.direct_started_line(DIRECT_STARTED) == (
+        "Downloading in the background (1.0 KB) → ./train.csv, ./test.csv"
+    )
+    queued = {**DIRECT_STARTED, "status": "queued"}
+    assert dataset_download.direct_started_line(queued).startswith("Queued (1.0 KB) → ")
+    many = {
+        **DIRECT_STARTED,
+        "files": [{"path": f"./f{i}.csv", "size": 1} for i in range(8)],
+    }
+    assert dataset_download.direct_started_line(many).endswith("./f4.csv and 3 more")
+
+
+def test_look_first_check_still_applies() -> None:
+    svc = FakeDatasetService()
+    svc.direct_started = DIRECT_STARTED
+    svc.records = [view("a", "ready") | {"describe": "write", "name": "Iris"}]
+    result = run(
+        call_tool(
+            dataset_download.dataset_download,
+            {"ref": "hf:org/name"},
+            fake_services(datasets=svc, project_id="p1", session_id="s1"),
+        )
+    )
+    assert json.loads(failure_text(result))["error"] == ErrorCode.LOOK_FIRST
+    assert svc.calls == []
+
+
+def test_folder_argument_is_rejected() -> None:
+    svc = FakeDatasetService()
+    result = run(
+        call_tool(
+            dataset_download.dataset_download,
+            {"ref": "hf:org/name", "folder": "x", "update": True},
+            fake_services(datasets=svc, project_id="p1", session_id="s1"),
+        )
+    )
+    assert result.status == "error"
+    assert svc.calls == []
+
+
+def test_name_taken_becomes_tool_error() -> None:
+    svc = FakeDatasetService()
+    svc.error = WorkspaceError(ErrorCode.NAME_TAKEN, "Taken.", {"taken": ["train.csv"]})
+    result = run(
+        call_tool(
+            dataset_download.dataset_download,
+            {"ref": "hf:org/name"},
+            fake_services(datasets=svc, project_id="p1", session_id="s1"),
+        )
+    )
+    data = json.loads(failure_text(result))
+    assert data["error"] == "NAME_TAKEN" and data["taken"] == ["train.csv"]

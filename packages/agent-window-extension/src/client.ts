@@ -29,6 +29,8 @@ export interface IServerEvent {
   result?: unknown;
   choices?: { id: string; label: string }[];
   choice?: string | null;
+  id?: string;
+  state?: string;
 }
 
 export interface IStepLine {

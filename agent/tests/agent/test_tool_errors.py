@@ -116,13 +116,13 @@ def test_validation_text_never_includes_input() -> None:
     # Given a bad argument value "secret-value" · When the tool is called
     # Then the message names the field but not the value
     # Demonstrates: rejected input is never echoed back
-    arguments = {"ref": "hf:org/name", "update": "secret-value"}
+    arguments = {"ref": "hf:org/name", "files": "secret-value"}
     message = asyncio.run(
         call_tool(dataset_download.dataset_download, arguments, fake_services())
     )
     assert (
         failure_text(message)
-        == "Invalid tool arguments (update: Input should be a valid boolean)."
+        == "Invalid tool arguments (files: Input should be a valid list)."
     )
     assert "secret-value" not in message.content
 

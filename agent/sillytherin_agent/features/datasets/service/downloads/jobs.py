@@ -7,6 +7,7 @@ from sillytherin_agent.features.datasets.clients.kaggle import (
     KaggleDatasetDownloads,
 )
 from sillytherin_agent.features.datasets.models import (
+    DirectTarget,
     PlannedFile,
     RequestTarget,
     Waiter,
@@ -40,6 +41,7 @@ class Job:
         False  # a pasted link: its size may only be known once it's downloaded
     )
     kaggle: KaggleTransfer | None = None
+    direct: DirectTarget | None = None  # set: files go to the open folder, not the pool
 
     @property
     def total(self) -> int:

@@ -8,6 +8,15 @@ ToastKind = Literal["info", "success", "warning", "error"]
 
 
 @dataclass(frozen=True)
+class DownloadNotice:
+    """One toast update for a direct download; the three states share an id."""
+
+    id: str  # "download-<job id>"
+    state: Literal["started", "done", "failed"]
+    message: str  # plain text, at most 500 characters
+
+
+@dataclass(frozen=True)
 class Choice:
     """One button under a prompt: `id` comes back when it is clicked, `label` is what it says."""
 
