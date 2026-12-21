@@ -180,6 +180,7 @@ def fake_services(**overrides: object) -> TurnToolContext:
         approve_run=notebook_run.ask_approval,
         approve_download=dataset_download.ask_approval,
         approve_folder=dataset_download.ask_new_folder,
+        resolve_clash=dataset_download.ask_clash,
         confirm_retry=dataset_download.ask_retry,
         approve_delete=dataset_delete.ask_approval,
         looked=dataset_describe.ChatLooks(),

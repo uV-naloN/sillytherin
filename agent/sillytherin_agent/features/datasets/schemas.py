@@ -2,6 +2,8 @@
 
 from typing import Literal, NotRequired, TypedDict
 
+from sillytherin_agent.features.datasets.models import ClashChoice
+
 DatasetPanelStatus = Literal["queued", "downloading", "ready", "failed", "missing"]
 
 DatasetOrigin = Literal[
@@ -76,6 +78,7 @@ class DirectStarted(TypedDict):
     download_bytes: int  # sum of the planned file sizes
     destination: str  # the root label, plus the folder when one is named: "./data"
     new_folder: bool  # the folder is created by this download
+    on_existing: ClashChoice | None  # the user's answer; None when no name was taken
     files: list[FileView]  # at most 100, paths like ./train.csv
     skipped_hidden: int  # files left out because a name starts with "."
     license: str | None  # None for a pasted link

@@ -572,6 +572,7 @@ DIRECT_STARTED = {
     "destination": ".",
     "files": [{"path": "./iris.csv", "size": 10}],
     "new_folder": False,
+    "on_existing": None,
     "skipped_hidden": 0,
     "license": None,
     "url": None,

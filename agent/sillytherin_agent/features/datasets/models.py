@@ -21,6 +21,8 @@ from sqlalchemy import (
 from sillytherin_agent.db.base import metadata
 
 Source = Literal["huggingface", "zenodo", "link", "kaggle"]
+ClashChoice = Literal["keep_both", "replace"]  # what to do with names already there
+FileStamp = tuple[int, int, int]  # inode, size, mtime_ns of the file itself (lstat)
 
 
 @dataclass
@@ -39,6 +41,7 @@ class DirectFile:
     path: str  # path inside the dataset (safe_relpath)
     final: str  # the open folder + the file's base name
     temp: str  # hidden temp path beside `final`
+    replaces: FileStamp | None = None  # the file the user agreed to replace
 
 
 @dataclass
@@ -53,6 +56,7 @@ class DirectTarget:
     files: list[DirectFile]
     folder: str = ""  # real path of the folder written into; "" = the root
     new_folder: bool = False  # missing when asked for, so the user confirmed it
+    on_existing: ClashChoice | None = None  # None when no name was taken
 
 
 @dataclass

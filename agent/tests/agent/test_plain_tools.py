@@ -102,6 +102,7 @@ class RecordingDatasets(FakeDatasets):
         *,
         folder=None,
         approve_folder=None,
+        resolve_clash=None,
         pasted_links=frozenset(),
     ):
         self.calls.append(("request_direct", project_id, session_id, ref, pasted_links))

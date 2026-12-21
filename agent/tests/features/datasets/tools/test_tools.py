@@ -62,6 +62,7 @@ DIRECT_STARTED = {
     "download_bytes": 1000,
     "destination": ".",
     "new_folder": False,
+    "on_existing": None,
     "files": [
         {"path": "./train.csv", "size": 600},
         {"path": "./test.csv", "size": 400},
@@ -706,3 +707,74 @@ def test_new_folder_question_for_a_link_names_no_source() -> None:
     with in_chat(asker=asker):
         asyncio.run(dataset_download.ask_new_folder(plan, "./ABC", 1, 16))
     assert "download iris.csv into a new folder ./ABC/:" in asker.asked[0][0]
+
+
+# ---- The question about taken names · tool
+# Baseline: ask_clash with FakeAsker; tool calls use FakeDatasetService
+
+
+def clash_answer(answer, names=("train.csv",), label="."):
+    plan = DatasetPlan(
+        "huggingface", "org/name", "titanic", "1" * 40, "https://x.test", "mit", []
+    )
+    asker = FakeAsker(answer=answer)
+    with in_chat(asker=asker):
+        picked = asyncio.run(dataset_download.ask_clash(plan, label, list(names)))
+    return picked, *asker.asked[0]
+
+
+def test_clash_question() -> None:
+    picked, question, choices = clash_answer("keep_both", ["test.csv", "train.csv"])
+    assert picked == "keep_both"
+    assert "2 files whose names are already taken in the open folder" in question
+    assert "test.csv\ntrain.csv" in question
+    assert [choice.id for choice in choices] == ["keep_both", "replace", "cancel"]
+
+
+def test_clash_replace() -> None:
+    assert clash_answer("replace")[0] == "replace"
+
+
+@pytest.mark.parametrize("answer", ["cancel", None])
+def test_clash_not_accepted(answer) -> None:
+    assert clash_answer(answer)[0] is None
+
+
+def test_clash_question_cleans_names() -> None:
+    names = ["a\n`b`.csv", *(f"f{n:02}.csv" for n in range(24))]
+    question = clash_answer("cancel", names)[1]
+    assert "a??b?.csv" in question and "`" not in question
+    assert "f18.csv" in question and "f19.csv" not in question
+    assert "and 5 more" in question
+
+
+def test_resolve_clash_reaches_service() -> None:
+    svc = FakeDatasetService()
+    svc.direct_started = DIRECT_STARTED
+    services = fake_services(datasets=svc, project_id="p1", session_id="s1")
+    run(call_tool(dataset_download.dataset_download, {"ref": "hf:org/name"}, services))
+    assert svc.resolve_clash is services.resolve_clash
+
+
+def test_answer_argument_is_rejected() -> None:
+    svc = FakeDatasetService()
+    result = run(
+        call_tool(
+            dataset_download.dataset_download,
+            {"ref": "hf:org/name", "on_existing": "replace"},
+            fake_services(datasets=svc, project_id="p1", session_id="s1"),
+        )
+    )
+    assert "Invalid tool arguments" in failure_text(result)
+    assert svc.calls == []
+
+
+@pytest.mark.parametrize(
+    ("choice", "ending"),
+    [("replace", " · replacing existing files"), ("keep_both", " · keeping both")],
+)
+@pytest.mark.parametrize("status", ["downloading", "queued"])
+def test_started_line_says_what_happens_to_taken_names(status, choice, ending) -> None:
+    plain = {**DIRECT_STARTED, "status": status}
+    line = dataset_download.direct_started_line({**plain, "on_existing": choice})
+    assert line == dataset_download.direct_started_line(plain) + ending

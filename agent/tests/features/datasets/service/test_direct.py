@@ -16,6 +16,7 @@ from sillytherin_agent.features.datasets.models import (
     PlannedFile,
 )
 from sillytherin_agent.features.datasets.service.downloads import DatasetService
+from sillytherin_agent.features.datasets.service.downloads.names import numbered_name
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.features.workspace.models import WorkspaceRoot
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
@@ -76,6 +77,9 @@ class Harness:
         self.asked: list[tuple[str, int, int]] = []  # (folder label, files, bytes)
         self.answer = True
         self.on_ask: callable | None = None
+        self.choice: str | None = None  # answer about taken names
+        self.clashes: list[tuple[str, list[str]]] = []  # (folder label, names)
+        self.on_clash: callable | None = None
         self.settings = DatasetsSettings(
             **{
                 "min_free_disk_mb": 0,
@@ -119,6 +123,12 @@ class Harness:
         if self.on_ask:
             self.on_ask()
         return self.answer
+
+    async def resolve_clash(self, plan, label, names) -> str | None:
+        self.clashes.append((label, names))
+        if self.on_clash:
+            self.on_clash()
+        return self.choice
 
     async def announce(self, session_id, notice) -> bool:
         self.announced.append((session_id, notice))
@@ -165,6 +175,7 @@ class Harness:
     async def download(self, ref="hf:org/titanic", files=None, **kw):
         assert self.svc is not None
         kw.setdefault("approve_folder", self.approve)
+        kw.setdefault("resolve_clash", self.resolve_clash)
         return await self.svc.request_direct("p1", "s1", ref, files, **kw)
 
     def names(self) -> list[str]:
@@ -579,21 +590,6 @@ def test_other_names_do_not_clash(h) -> None:
     assert (h.lab / "other.csv").read_bytes() == b"MINE"
 
 
-def test_existing_file_stops_before_any_write(h) -> None:
-    (h.lab / "train.csv").write_bytes(b"MINE")
-
-    async def scenario():
-        await h.start()
-        await h.download()
-
-    error = error_of(scenario())
-    assert error.code == ErrorCode.NAME_TAKEN
-    assert error.details["taken"] == ["train.csv"]
-    assert (h.lab / "train.csv").read_bytes() == b"MINE"
-    assert not (h.lab / "test.csv").exists()
-    assert h.requested == []
-
-
 def test_existing_folder_with_that_name(h) -> None:
     (h.lab / "train.csv").mkdir()
 
@@ -617,8 +613,8 @@ def test_existing_shortcut_with_that_name(h) -> None:
         await h.download()
 
     error = error_of(scenario())
-    assert error.code == ErrorCode.NAME_TAKEN
-    assert sorted(error.details["taken"]) == ["test.csv", "train.csv"]
+    assert error.code == ErrorCode.DECLINED
+    assert h.clashes == [(".", ["test.csv", "train.csv"])]
     assert keep.read_bytes() == b"KEEP"
 
 
@@ -884,14 +880,6 @@ def test_middle_part_is_a_file(h) -> None:
     assert h.requested == [] and h.names() == ["train.txt"]
 
 
-def test_same_name_inside_folder_is_taken(h) -> None:
-    (h.lab / "ABC").mkdir()
-    (h.lab / "ABC" / "train.csv").write_text("mine")
-    assert refused(h, folder="ABC").code == ErrorCode.NAME_TAKEN
-    assert (h.lab / "ABC" / "train.csv").read_text() == "mine"
-    assert h.requested == []
-
-
 # ---- Missing folders · service
 
 
@@ -1010,7 +998,9 @@ def test_name_taken_while_asking(h) -> None:
         (h.lab / "ABC" / "train.csv").write_text("mine")
 
     h.on_ask = take
-    assert refused(h, folder="ABC").code == ErrorCode.NAME_TAKEN
+    assert refused(h, folder="ABC").code == ErrorCode.DECLINED
+    assert h.asked == [("./ABC", 2, 16)]
+    assert h.clashes == [("./ABC", ["train.csv"])]
     assert (h.lab / "ABC" / "train.csv").read_text() == "mine"
     assert h.requested == []
 
@@ -1105,3 +1095,327 @@ def test_folder_replaced_by_a_file_while_queued(tmp_path) -> None:
 
     assert while_queued(h, "ABC", swap)[-1] == "failed"
     assert (h.lab / "ABC").read_text() == "mine"
+
+
+MINE = b"MINE"
+
+
+def mine(h, *names) -> None:
+    for name in names or ("train.csv",):
+        (h.lab / name).write_bytes(MINE)
+
+
+def read(h, name) -> bytes:
+    return (h.lab / name).read_bytes()
+
+
+def hidden(h) -> list[str]:
+    return [name for name in h.names() if name.startswith(".")]
+
+
+def outcomes(h) -> list[str]:
+    return [state for state in h.states() if state in ("done", "failed")]
+
+
+def downloaded(h, choice, **kw):
+    h.choice = choice
+
+    async def scenario():
+        svc = await h.start()
+        result = await h.download(**kw)
+        await svc.wait_idle()
+        return result
+
+    return run(scenario())
+
+
+def held(h, choice, meanwhile=lambda: None, *, times=1):
+    """Run `meanwhile` while the transfer is blocked, then let it finish."""
+    h.choice = choice
+    h.behaviours["train.csv"] = "block"
+
+    async def scenario():
+        svc = await h.start()
+        results = [await h.download() for _ in range(times)]
+        await asyncio.wait_for(h.started.wait(), 2)
+        meanwhile()
+        h.behaviours.clear()
+        h.gate.set()
+        await svc.wait_idle()
+        return results
+
+    return run(scenario())
+
+
+# ---- Asking about taken names · service
+# Baseline: train.csv holds b"MINE" in the open folder; no answer
+
+
+def test_clash_asks_before_any_transfer(h) -> None:
+    mine(h)
+    refused(h)
+    assert h.clashes == [(".", ["train.csv"])]
+    assert h.requested == []
+
+
+def test_several_clashes_are_one_question(h) -> None:
+    mine(h, "train.csv", "test.csv")
+    refused(h)
+    assert h.clashes == [(".", ["test.csv", "train.csv"])]
+
+
+def test_no_clash_no_question(h) -> None:
+    downloaded(h, None)
+    assert h.clashes == []
+    assert h.names() == BOTH
+
+
+def test_clash_inside_named_folder(h) -> None:
+    (h.lab / "ABC").mkdir()
+    mine(h, "ABC/train.csv")
+    refused(h, folder="ABC")
+    assert h.clashes == [("./ABC", ["train.csv"])]
+
+
+def test_no_answer_cancels(h) -> None:
+    mine(h)
+
+    async def scenario():
+        svc = await h.start()
+        with pytest.raises(WorkspaceError) as caught:
+            await h.download()
+        return caught.value, svc.active_jobs()
+
+    error, jobs = run(scenario())
+    assert error.code == ErrorCode.DECLINED
+    assert not jobs and h.states() == [] and h.requested == []
+    assert h.names() == ["train.csv"] and read(h, "train.csv") == MINE
+
+
+def test_folder_with_that_name_is_not_asked(h) -> None:
+    (h.lab / "train.csv").mkdir()
+    mine(h, "test.csv")
+    assert refused(h).code == ErrorCode.NAME_TAKEN
+    assert h.clashes == []
+
+
+def test_new_clash_while_asking_stops(h) -> None:
+    mine(h)
+    h.choice = "replace"
+    h.on_clash = lambda: mine(h, "test.csv")
+    error = refused(h)
+    assert error.code == ErrorCode.NAME_TAKEN
+    assert error.details["taken"] == ["test.csv"]
+    assert read(h, "train.csv") == read(h, "test.csv") == MINE
+    assert h.requested == []
+
+
+def test_cancel_is_said_in_the_chat(h) -> None:
+    mine(h)
+    refused(h)
+    assert h.chats.sent == [
+        ("s1", "Download of titanic cancelled. Nothing was downloaded or changed.")
+    ]
+
+
+# ---- Replace · service
+# Baseline: train.csv holds b"MINE"; answer replace
+
+
+def test_replace_overwrites(h) -> None:
+    mine(h)
+    result = downloaded(h, "replace")
+    assert result["on_existing"] == "replace"
+    assert read(h, "train.csv") == BODY
+    assert hidden(h) == []
+
+
+def test_replace_applies_to_all_clashes(h) -> None:
+    mine(h, "train.csv", "test.csv")
+    downloaded(h, "replace")
+    assert read(h, "train.csv") == read(h, "test.csv") == BODY
+    assert hidden(h) == []
+
+
+def test_replace_swaps_shortcut_only(h) -> None:
+    keep = h.tmp_path / "keep.txt"
+    keep.write_bytes(MINE)
+    (h.lab / "train.csv").symlink_to(keep)
+    downloaded(h, "replace")
+    assert keep.read_bytes() == MINE
+    assert not (h.lab / "train.csv").is_symlink()
+    assert read(h, "train.csv") == BODY
+
+
+def test_removed_before_publish_is_saved(h) -> None:
+    mine(h)
+    held(h, "replace", (h.lab / "train.csv").unlink)
+    assert read(h, "train.csv") == BODY
+    assert outcomes(h) == ["done"]
+    assert "Replaced" not in h.announced[-1][1].message
+
+
+def test_done_notice_counts_replaced(h) -> None:
+    mine(h)
+    downloaded(h, "replace")
+    assert h.announced[-1][1].message.endswith("Replaced 1 existing file.")
+
+
+def test_failed_transfer_keeps_old_file(h) -> None:
+    mine(h)
+    h.behaviours["train.csv"] = "error"
+    downloaded(h, "replace")
+    assert outcomes(h) == ["failed"]
+    assert read(h, "train.csv") == MINE and hidden(h) == []
+
+
+def test_file_edited_during_download_is_kept(h) -> None:
+    mine(h)
+    held(h, "replace", lambda: (h.lab / "train.csv").write_bytes(b"EDITED NOW"))
+    assert read(h, "train.csv") == b"EDITED NOW"
+    assert h.names() == ["train.csv"]
+    assert outcomes(h) == ["failed"]
+    assert "train.csv changed after you were asked" in h.announced[-1][1].message
+
+
+def test_publish_failure_restores_old_file(h, monkeypatch) -> None:
+    mine(h, "train.csv", "test.csv")
+    real = os.replace
+    calls = []
+
+    def failing(source, destination):
+        if ".part-" in str(source):
+            calls.append(source)
+            if len(calls) == 2:
+                raise OSError("boom")
+        real(source, destination)
+
+    monkeypatch.setattr(os, "replace", failing)
+    downloaded(h, "replace")
+    assert len(calls) == 2 and outcomes(h) == ["failed"]
+    assert read(h, "train.csv") == read(h, "test.csv") == MINE
+    assert hidden(h) == []
+
+
+def test_new_name_appearing_keeps_old_file(h) -> None:
+    mine(h)
+    held(h, "replace", lambda: (h.lab / "test.csv").write_bytes(b"NEW"))
+    assert read(h, "train.csv") == MINE and read(h, "test.csv") == b"NEW"
+    assert outcomes(h) == ["failed"] and hidden(h) == []
+    assert "test.csv appeared" in h.announced[-1][1].message
+
+
+def test_second_replace_job_fails(h) -> None:
+    mine(h)
+    held(h, "replace", times=2)
+    assert sorted(outcomes(h)) == ["done", "failed"]
+    assert read(h, "train.csv") == BODY and hidden(h) == []
+
+
+def test_leftover_backup_is_kept(h) -> None:
+    mine(h)
+    (h.lab / ".train.csv.old-1").write_bytes(b"OLD")
+    downloaded(h, "replace")
+    assert outcomes(h) == ["done"]
+    assert read(h, "train.csv") == BODY
+    assert read(h, ".train.csv.old-1") == b"OLD"
+    assert hidden(h) == [".train.csv.old-1"]
+
+
+# ---- Keep both · service
+# Baseline: train.csv holds b"MINE"; answer keep_both
+
+
+def test_keep_both_numbers_the_new_file(h) -> None:
+    mine(h)
+    result = downloaded(h, "keep_both")
+    assert read(h, "train.csv") == MINE and read(h, "train (1).csv") == BODY
+    assert "./train (1).csv" in [f["path"] for f in result["files"]]
+    assert result["on_existing"] == "keep_both"
+
+
+def test_next_free_number(h) -> None:
+    mine(h, "train.csv", "train (1).csv")
+    downloaded(h, "keep_both")
+    assert read(h, "train (2).csv") == BODY
+    assert read(h, "train (1).csv") == MINE
+
+
+def test_numbered_name_used_by_dataset(tmp_path) -> None:
+    h = Harness(tmp_path, {"train.csv": BODY, "train (1).csv": b"other"})
+    mine(h)
+    downloaded(h, "keep_both")
+    assert read(h, "train (1).csv") == b"other"
+    assert read(h, "train (2).csv") == BODY
+
+
+def test_numbered_name_reserved_by_queued_job(tmp_path) -> None:
+    h = Harness(tmp_path, {"train.csv": BODY})
+    mine(h)
+    held(h, "keep_both", times=2)
+    assert outcomes(h) == ["done", "done"]
+    assert read(h, "train (1).csv") == read(h, "train (2).csv") == BODY
+
+
+def test_keep_both_applies_to_all_clashes(h) -> None:
+    mine(h, "train.csv", "test.csv")
+    downloaded(h, "keep_both")
+    assert read(h, "train.csv") == read(h, "test.csv") == MINE
+    assert read(h, "train (1).csv") == read(h, "test (1).csv") == BODY
+
+
+def test_numbered_name_taken_during_download(h) -> None:
+    mine(h)
+    held(h, "keep_both", lambda: (h.lab / "train (1).csv").write_bytes(b"NEW"))
+    assert read(h, "train (1).csv") == b"NEW"
+    assert outcomes(h) == ["failed"] and hidden(h) == []
+
+
+def test_numbered_name_too_long(tmp_path) -> None:
+    name = "a" * 249 + ".csv"
+    h = Harness(tmp_path, {name: BODY})
+    mine(h, name)
+    h.choice = "keep_both"
+    error = refused(h)
+    assert error.code == ErrorCode.NO_PERMISSION
+    assert error.details["reason"] == "too_long"
+    assert h.names() == [name] and h.requested == []
+
+
+# ---- Name rule and safety · unit and service
+# Baseline: numbered_name(name, 1)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("train.csv", "train (1).csv"),
+        ("README", "README (1)"),
+        ("data.tar.gz", "data (1).tar.gz"),
+        ("sales.v2.csv", "sales.v2 (1).csv"),
+        ("train (1).csv", "train (1) (1).csv"),
+    ],
+)
+def test_numbered_name(name, expected) -> None:
+    assert numbered_name(name, 1) == expected
+
+
+def test_uppercase_tar() -> None:
+    assert numbered_name("DATA.TAR.GZ", 1) == "DATA (1).TAR.GZ"
+
+
+def test_tar_alone_is_not_double() -> None:
+    assert numbered_name("backup.tar", 1) == "backup (1).tar"
+
+
+def test_unshown_file_is_never_replaced(h) -> None:
+    mine(h)
+    h.choice = "replace"
+
+    def swap():
+        (h.lab / "train.csv").unlink()
+        mine(h, "test.csv")
+
+    h.on_clash = swap
+    assert refused(h).code == ErrorCode.NAME_TAKEN
+    assert read(h, "test.csv") == MINE

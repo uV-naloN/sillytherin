@@ -46,6 +46,7 @@ from sillytherin_agent.features.datasets.service.downloads import (
     ApproveFolder,
     DatasetService,
     OpenFolder,
+    ResolveClash,
     Send,
 )
 from sillytherin_agent.features.datasets.tools import delete as dataset_delete
@@ -289,6 +290,7 @@ class TurnToolContext:
     approve_run: ApproveRun
     approve_download: Approve
     approve_folder: ApproveFolder
+    resolve_clash: ResolveClash
     confirm_retry: ConfirmRetry
     approve_delete: ApproveDelete
     looked: ChatLooks  # undescribed datasets the assistant looked at in this chat
@@ -326,6 +328,7 @@ def build_tool_context_factory(
             users_notebook=page_notebook is not None,
             approve_download=dataset_download.ask_approval,
             approve_folder=dataset_download.ask_new_folder,
+            resolve_clash=dataset_download.ask_clash,
             confirm_retry=dataset_download.ask_retry,
             approve_delete=dataset_delete.ask_approval,
             looked=looked,

@@ -269,6 +269,11 @@ class DatasetTransfers(Generic[PanelSnapshot]):
         paths = [f"{target.label}/{os.path.basename(f.final)}" for f in target.files]
         if error is None:
             message = f"Downloaded {target.name} ({human_size(job.total)}) to {', '.join(paths)}."
+            count = sum(f.replaces is not None for f in target.files)
+            if count:
+                message += (
+                    f" Replaced {count} existing file{'s' if count != 1 else ''}."
+                )
             note = f"- {target.name}: downloaded to {', '.join(paths)}"
             state = "done"
         else:
