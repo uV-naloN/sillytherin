@@ -36,7 +36,7 @@ FEATURE_DEPENDS_ON = {
         "llm_provider",
     },
     "notebook": {"datasets", "projects"},
-    "datasets": {"kaggle", "projects"},
+    "datasets": {"kaggle", "projects", "workspace"},
     "chat_history": {"projects", "provider_keys"},
     "kaggle": {"projects"},
     "projects": set(),

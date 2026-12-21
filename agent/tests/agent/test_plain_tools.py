@@ -38,7 +38,6 @@ from sillytherin_agent.features.web.tools import (
     read_page,
     web_search,
 )
-from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 from tests.conftest import override_config
 from tests.fakes.agent import ready_chat
 from tests.fakes.chat import (
@@ -64,7 +63,7 @@ from tests.fakes.tool_calls import (
     fake_services,
     tool_defined_in,
 )
-from tests.features.datasets.tools.test_tools import STARTED
+from tests.features.datasets.tools.test_tools import DIRECT_STARTED
 
 TOOL_MODULES = (
     web_search,
@@ -94,19 +93,11 @@ class RecordingDatasets(FakeDatasets):
     def take_notes(self, chat_id: str) -> None:
         return None
 
-    async def request(
-        self,
-        project_id,
-        session_id,
-        ref,
-        files=None,
-        update=False,
-        *,
-        approve,
-        pasted_links=frozenset(),
+    async def request_direct(
+        self, project_id, session_id, ref, files=None, *, pasted_links=frozenset()
     ):
-        self.calls.append(("request", project_id, session_id, ref, pasted_links))
-        return STARTED
+        self.calls.append(("request_direct", project_id, session_id, ref, pasted_links))
+        return DIRECT_STARTED
 
     def describe(self, project_id, dataset_id):
         self.calls.append(("describe", project_id, dataset_id))
@@ -236,7 +227,7 @@ def test_every_tool_returns_model_text_and_step_text(
         "saved": "hf-org--name",
         "description": "Iris measurements",
     }
-    assert json.loads(outputs["dataset_download"][0]) == STARTED
+    assert json.loads(outputs["dataset_download"][0]) == DIRECT_STARTED
     assert all(content != artifact for content, artifact in outputs.values())
 
 
@@ -329,7 +320,7 @@ def test_pasted_links_come_from_this_turns_history(
     run_scripted_turn(
         ready_chat(), FakeAsker(answer=None), text=f"please download {link}"
     )
-    assert [call[4] for call in datasets.calls if call[0] == "request"] == [
+    assert [call[4] for call in datasets.calls if call[0] == "request_direct"] == [
         frozenset({link})
     ]
 
@@ -367,44 +358,19 @@ def test_tool_module_never_reads_app_globals() -> None:
 # Baseline: prompts that answer no.
 
 
-class DecliningDatasets(RecordingDatasets):
-    """A dataset service whose download asks the prompt it is given, as the real one does."""
-
-    async def request(
-        self,
-        project_id,
-        session_id,
-        ref,
-        files=None,
-        update=False,
-        *,
-        approve,
-        pasted_links=frozenset(),
-    ):
-        if not await approve(None, 300_000_000):
-            raise WorkspaceError(ErrorCode.DECLINED, "Download declined.")
-        raise AssertionError("the download should have been declined")
-
-
 def test_declined_actions_are_normal_results(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Given prompts that answer no · When notebook_run, dataset_download (new and again) and dataset_delete run
+    # Given prompts that answer no · When notebook_run and dataset_delete run
     # Then each result is a success with the same declined text, and the service was not called
     # Demonstrates: a "no" from the user is not an error
     override_config(monkeypatch, model_auto_run=False)
-    notebook, datasets = RecordingNotebook(), DecliningDatasets()
+    notebook, datasets = RecordingNotebook(), RecordingDatasets()
     services = fake_services(
         notebook=notebook,
         datasets=datasets,
         approve_run=always_no,
-        approve_download=always_no,
-        confirm_retry=always_no,
         approve_delete=always_no,
         looked=dataset_describe.ChatLooks(),
     )
-    broken_datasets = RecordingDatasets()
-    broken_datasets.records = [
-        {"ref": "hf:org/broken", "name": "Broken", "status": "failed", "error": "lost"}
-    ]
 
     async def scenario() -> list[tuple[str, str]]:
         return [
@@ -412,35 +378,18 @@ def test_declined_actions_are_normal_results(monkeypatch: pytest.MonkeyPatch) ->
                 notebook_run.notebook_run, {"code": RISKY_CODE}, services
             ),
             await call_tool_output(
-                dataset_download.dataset_download, {"ref": "hf:org/name"}, services
-            ),
-            await call_tool_output(
-                dataset_download.dataset_download,
-                {"ref": "hf:org/broken"},
-                fake_services(datasets=broken_datasets, confirm_retry=always_no),
-            ),
-            await call_tool_output(
                 dataset_delete.dataset_delete, {"dataset_id": "hf-org--name"}, services
             ),
         ]
 
-    ran, download, retry, delete = asyncio.run(scenario())
+    ran, delete = asyncio.run(scenario())
     assert ran == (notebook_run.DECLINED, f"```python\n{RISKY_CODE}\n```\n\nSkipped.")
-    assert (
-        json.loads(download[0])["error"] == "DECLINED"
-        and download[1] == "Skipped: the user chose not to download it."
-    )
-    assert (
-        json.loads(retry[0])["error"] == "DECLINED"
-        and retry[1] == "Skipped: **Broken** was not downloaded again."
-    )
     assert (
         json.loads(delete[0])["error"] == "DECLINED" and delete[1] == "Kept **Iris**."
     )
     assert notebook.runs == [] and not [
         call for call in datasets.calls if call[0] == "delete"
     ]
-    assert not [call for call in broken_datasets.calls if call[0] == "request"]
 
 
 # The model can't steer the runtime or approvals
@@ -598,9 +547,9 @@ def test_bad_file_patterns_are_rejected(files: list[str]) -> None:
     assert failure_text(message).startswith("Invalid tool arguments (files:")
 
 
-@pytest.mark.parametrize("bad", [{"update": "yes"}, {"files": "a.csv"}])
+@pytest.mark.parametrize("bad", [{"folder": "elsewhere"}, {"files": "a.csv"}])
 def test_wrong_types_are_rejected(bad: dict) -> None:
-    # Given update is "yes" or files is a single string · When dataset_download is called
+    # Given a folder is named or files is a single string · When dataset_download is called
     # Then it fails with invalid arguments
     # Demonstrates: strict typing stays on
     arguments = {"ref": "hf:org/name", **bad}

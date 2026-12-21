@@ -1,11 +1,10 @@
-"""Run / Skip, Download / Skip and Delete / Keep prompts go through the UserPromptPort port."""
+"""Run / Skip and Delete / Keep prompts go through the UserPromptPort port; a download asks nothing."""
 
 import asyncio
 import json
 
 import pytest
 
-from sillytherin_agent.features.datasets.models import DatasetPlan, PlannedFile
 from sillytherin_agent.features.datasets.tools import delete as dataset_delete
 from sillytherin_agent.features.datasets.tools import download as dataset_download
 from sillytherin_agent.features.notebook.service import NotebookService
@@ -15,7 +14,7 @@ from sillytherin_agent.shared.errors import ErrorCode
 from tests.conftest import FakeDatasetService
 from tests.fakes.chat import FakeAsker, in_chat
 from tests.fakes.tool_calls import call_tool, fake_services
-from tests.features.datasets.tools.test_tools import STARTED
+from tests.features.datasets.tools.test_tools import DIRECT_STARTED
 
 RISKY_CODE = "!ls"  # a shell command: the risk check always asks first
 
@@ -86,58 +85,13 @@ def test_risky_code_is_skipped_when_nobody_answers(notebook, fake_kernels):
     assert fake_kernels.executed == []
 
 
-class AskingDatasetService(FakeDatasetService):
-    """Asks before a big download, as the real service does above its ask size."""
-
-    def __init__(self, plan: DatasetPlan, download_bytes: int):
-        super().__init__()
-        self.plan = plan
-        self.download_bytes = download_bytes
-        self.started = STARTED
-        self.queued = False
-
-    async def request(
-        self,
-        project_id,
-        session_id,
-        ref,
-        files=None,
-        update=False,
-        *,
-        approve,
-        pasted_links=frozenset(),
-    ):
-        if await approve(self.plan, self.download_bytes):
-            self.queued = True
-        return await super().request(
-            project_id,
-            session_id,
-            ref,
-            files,
-            update,
-            approve=approve,
-            pasted_links=pasted_links,
-        )
-
-
-def test_big_download_asks_and_downloads_on_download():
-    # Given a download above the ask size and the asker answers "download"
+def test_big_download_asks_nothing():
+    # Given a download above the old ask size and an asker that would answer "download"
     # When dataset_download runs
-    # Then the user saw the name, file count, size and licence, and the download was queued
-    # Demonstrates: other prompts use the same port
-    plan = DatasetPlan(
-        source="hf",
-        source_id="org/name",
-        name="Hanoi PM2.5",
-        revision="abc",
-        url="https://huggingface.co/datasets/org/name",
-        license="cc-by-4.0",
-        files=[
-            PlannedFile("a.csv", 150_000_000, None, "https://x/a.csv"),
-            PlannedFile("b.csv", 150_000_000, None, "https://x/b.csv"),
-        ],
-    )
-    svc = AskingDatasetService(plan, download_bytes=300_000_000)
+    # Then the user was asked nothing and the download was requested
+    # Demonstrates: files go straight to the open folder
+    svc = FakeDatasetService()
+    svc.direct_started = DIRECT_STARTED
     asker = FakeAsker(answer="download")
 
     with in_chat(asker=asker):
@@ -154,12 +108,8 @@ def test_big_download_asks_and_downloads_on_download():
             )
         )
 
-    [(question, choices)] = asker.asked
-    assert (
-        "Hanoi PM2.5" in question and "2 files" in question and "cc-by-4.0" in question
-    )
-    assert [choice.id for choice in choices] == ["download", "skip"]
-    assert svc.queued
+    assert asker.asked == []
+    assert svc.calls == [("request_direct", "p1", "s1", "hf:org/name", None)]
 
 
 class FakeDeleter:

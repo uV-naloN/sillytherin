@@ -566,6 +566,18 @@ STARTED = {
 }
 
 
+DIRECT_STARTED = {
+    "status": "queued",
+    "download_bytes": 10,
+    "destination": ".",
+    "files": [{"path": "./iris.csv", "size": 10}],
+    "skipped_hidden": 0,
+    "license": None,
+    "url": None,
+    "note": "",
+}
+
+
 class RetryQuestion:
     """Stands in for the "Download again?" prompt; records what it was asked."""
 
@@ -585,7 +597,7 @@ async def never_big(plan, size):
 def download_with(records, answer=True, args=None):
     svc = FakeDatasetService()
     svc.records = records
-    svc.started = STARTED
+    svc.direct_started = DIRECT_STARTED
     question = RetryQuestion(answer)
     result = run(
         call_tool(
@@ -612,27 +624,7 @@ def broken_iris(status="failed"):
 
 
 def requested(svc) -> bool:
-    return any(call[0] == "request" for call in svc.calls)
-
-
-def test_failed_copy_asks_before_downloading_again():
-    # Positive · Changed: —
-    # Then: "Download again?" question with the name and the reason; on Yes the download starts
-    # Demonstrates: the user decides, every time
-    svc, question, result = download_with([broken_iris()])
-    assert question.asked == [
-        ("hf-scikit-learn--iris", "Download failed: connection lost")
-    ]
-    assert requested(svc) and json.loads(result.content)["status"] == "queued"
-
-
-def test_missing_copy_asks_too():
-    # Positive · Changed: status `missing`
-    # Then: same question
-    # Demonstrates: a missing copy asks too, like a failed one
-    svc, question, _result = download_with([broken_iris("missing")])
-    assert [name for name, _reason in question.asked] == ["hf-scikit-learn--iris"]
-    assert requested(svc)
+    return any(call[0] == "request_direct" for call in svc.calls)
 
 
 def test_ready_copy_and_new_dataset_never_ask():
@@ -646,16 +638,6 @@ def test_ready_copy_and_new_dataset_never_ask():
     ):
         svc, question, _result = download_with(records)
         assert question.asked == [] and requested(svc), records
-
-
-def test_no_keeps_the_broken_copy_and_downloads_nothing():
-    # Negative · Changed: user presses No (or no answer)
-    # Then: `DECLINED`; the service is never called
-    # Demonstrates: nothing is fetched without a yes
-    svc, question, result = download_with([broken_iris()], answer=False)
-    assert question.asked and not requested(svc)
-    assert json.loads(result.content)["error"] == "DECLINED"
-    assert "Skipped" in result.artifact
 
 
 def test_arguments_cant_skip_the_retry_question():
@@ -740,7 +722,7 @@ def download_in(
 
     svc = FakeDatasetService()
     svc.records = records
-    svc.started = STARTED
+    svc.direct_started = DIRECT_STARTED
     services = fake_services(
         datasets=svc,
         project_id="p1",

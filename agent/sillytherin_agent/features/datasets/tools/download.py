@@ -1,9 +1,8 @@
-"""dataset_download tool: start a background download into the project.
+"""dataset_download tool: start a background download into the user's open folder.
 
 Quick checks happen here; the transfer runs in the background and the tool
-returns at once. Downloads above ask_above_mb show Download / Skip, and a
-dataset whose copy in the project failed or is missing shows "Download again?"
-first. Unknown arguments are rejected, so {"approved": true} can't skip a prompt.
+returns at once. The files are saved as normal files, with no question first.
+Unknown arguments are rejected, so the model can't pick a folder.
 """
 
 import json
@@ -27,6 +26,7 @@ from sillytherin_agent.agent.tool_kit import (
 from sillytherin_agent.features.datasets.clients import links
 from sillytherin_agent.features.datasets.models import DatasetPlan
 from sillytherin_agent.features.datasets.rules import look_first_message
+from sillytherin_agent.features.datasets.schemas import DirectStarted
 from sillytherin_agent.features.datasets.service.downloads import (
     REF_PREFIXES,
     human_size,
@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 MAX_PATTERNS = 20
 PATTERN_MAX_CHARS = 200
 SOURCE_NAMES = {"huggingface": "Hugging Face", "zenodo": "Zenodo"}
+PATHS_SHOWN = 5  # file paths named in the step text
 
 
 def step_title(args: dict) -> str:
@@ -177,6 +178,18 @@ def started_line(started: dict) -> str:
     return f"Downloading in the background ({size}) → {folder}"
 
 
+def direct_started_line(started: DirectStarted) -> str:
+    """The step text for a download into the open folder: queued or downloading, with the paths."""
+    size = download_size_text(started["download_bytes"])
+    paths = [f["path"] for f in started["files"]]
+    shown = ", ".join(paths[:PATHS_SHOWN])
+    more = len(paths) - PATHS_SHOWN
+    where = f"{shown} and {more} more" if more > 0 else shown
+    if started["status"] == "queued":
+        return f"Queued ({size}) → {where}"
+    return f"Downloading in the background ({size}) → {where}"
+
+
 class DatasetDownloadArguments(ToolArguments):
     ref: TrimmedText = Field(
         description="A dataset_search reference, such as hf:org/name, or an HTTPS URL pasted by the user."
@@ -184,10 +197,6 @@ class DatasetDownloadArguments(ToolArguments):
     files: FilePatterns = Field(
         default=None,
         description="At most 20 file names or patterns. Omit to use all files.",
-    )
-    update: bool = Field(
-        default=False,
-        description="Fetch the newest version only when the user requests it.",
     )
 
 
@@ -200,20 +209,20 @@ async def dataset_download(
     ref: str,
     runtime: ToolRuntime[DatasetToolContext],
     files: list[str] | None = None,
-    update: bool = False,
     *,
     datasets: DatasetAccess | None = None,
 ) -> tuple[str, str]:
-    """Download a dataset found with dataset_search into the user's project in the background.
+    """Download a dataset found with dataset_search into the user's open folder in the background.
 
     Pass its `ref` or an HTTPS link to a data file that the user pasted into the chat. Never pass a link from
     anywhere else: show it to the user and ask them to paste it if they want it. A link has no licence information;
-    don't state one. Returns at once with the dataset ID and the /work/datasets/<id>/ paths. You'll be told when
-    it's ready; don't read the files before then. Use `files` (names or globs like "*.csv") for big datasets.
-    Set `update` only when the user asks for the newest version. Data other projects already have is ready at once.
-    Dataset files are read-only: copy a file elsewhere in /work before changing it. Check dataset_list first:
-    when the project already has matching data, use it; download a new copy only when the user asks for one
-    or for a different version.
+    don't state one. The files are saved straight into the open folder as normal files, all at the top level under
+    their own names; hidden files (names starting with a dot) are skipped. Nothing is overwritten: when a name is
+    taken, or two files of the dataset would share one name, nothing is downloaded and you get the reason. Tell the
+    user in the chat and ask what to do; if they want to go on, call again with a narrower `files` pattern.
+    Returns at once with the paths; you'll be told when it's done, so don't read the files before then. Use `files`
+    (names or globs like "*.csv") for big datasets. Check dataset_list first: when the project already has matching
+    data, use it; download a new copy only when the user asks for one.
     """
     services = runtime.context
     datasets = resolve_datasets(services, datasets)
@@ -223,28 +232,14 @@ async def dataset_download(
     )
     if not_looked_at:
         raise ToolException(error_json(look_first_error(not_looked_at)))
-    broken = broken_copy(datasets, project_id, ref)
-    if broken and not await services.confirm_retry(broken["name"], broken.get("error")):
-        declined = WorkspaceError(
-            ErrorCode.DECLINED,
-            "The user chose not to download it again. Don't download it or any other copy now; tell the user "
-            "the project's copy can't be used and stop.",
-        )
-        return error_json(
-            declined
-        ), f"Skipped: **{broken['name']}** was not downloaded again."
     try:
-        started = await datasets.request(
+        started = await datasets.request_direct(
             project_id,
             session_id,
             ref,
             files,
-            update,
-            approve=services.approve_download,
             pasted_links=services.pasted_links,
         )
     except WorkspaceError as error:
-        if error.code == ErrorCode.DECLINED:
-            return error_json(error), "Skipped: the user chose not to download it."
         raise ToolException(error_json(error)) from error
-    return json.dumps(started), started_line(started)
+    return json.dumps(started), direct_started_line(started)

@@ -266,6 +266,7 @@ class FakeDatasetService:
     def __init__(self):
         self.calls: list[tuple] = []
         self.started = None  # DownloadStarted to return from request()
+        self.direct_started = None  # DirectStarted to return from request_direct()
         self.records: list = []  # DatasetRecordView list for list_for_model()
         self.error = None  # WorkspaceError to raise from request()
 
@@ -285,6 +286,15 @@ class FakeDatasetService:
         if self.error:
             raise self.error
         return self.started
+
+    async def request_direct(
+        self, project_id, session_id, ref, files=None, *, pasted_links=frozenset()
+    ):
+        self.calls.append(("request_direct", project_id, session_id, ref, files))
+        self.pasted_links = pasted_links
+        if self.error:
+            raise self.error
+        return self.direct_started
 
     def list_for_model(self, project_id):
         self.calls.append(("list", project_id))

@@ -10,6 +10,7 @@ from typing import Protocol
 from sillytherin_agent.agent.models import ReplyInterruptionReason
 from sillytherin_agent.shared.ui import (
     Choice,
+    DownloadNotice,
     FeatureToggles,
     Picker,
     SettingSwitch,
@@ -71,6 +72,10 @@ class ChatPoster(Protocol):
     """Posts a message into one chat from outside its reply, such as a finished download."""
 
     async def post(self, text: str) -> None: ...
+
+    async def show_download(self, notice: DownloadNotice) -> None:
+        """One toast update for a download into the open folder."""
+        ...
 
 
 class SettingsView(Protocol):

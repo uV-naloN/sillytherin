@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Protocol
 from sillytherin_agent.features.datasets.schemas import (
     DatasetRecordView,
     DeleteResult,
+    DirectStarted,
     DownloadStarted,
 )
 from sillytherin_agent.features.datasets.service.downloads import Approve
@@ -45,6 +46,16 @@ class DatasetDownloader(ProjectDatasetLookup, Protocol):
         approve: Approve,
         pasted_links: frozenset[str] = frozenset(),
     ) -> DownloadStarted: ...
+
+    async def request_direct(
+        self,
+        project_id: str,
+        session_id: str,
+        ref: str,
+        files: list[str] | None = None,
+        *,
+        pasted_links: frozenset[str] = frozenset(),
+    ) -> DirectStarted: ...
 
 
 class DatasetDescriber(Protocol):

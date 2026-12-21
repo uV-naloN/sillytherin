@@ -30,6 +30,7 @@ class ErrorCode:
     NO_SPACE = "NO_SPACE"  # not enough free disk; details carry the sizes
     BUSY = "BUSY"  # delete while the dataset is downloading
     DECLINED = "DECLINED"  # the user pressed Skip / Keep or didn't answer
+    NAME_TAKEN = "NAME_TAKEN"  # a path of the download already exists in the open folder, or two files would get one name
     DOWNLOAD_FAILED = "DOWNLOAD_FAILED"  # checksum, network, stall or disk full
     NOT_PASTED = "NOT_PASTED"  # a link that isn't in any of the user's own messages
     NOT_A_FILE = "NOT_A_FILE"  # a pasted link that opens a web page

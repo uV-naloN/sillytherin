@@ -117,6 +117,15 @@ class PickersChanged(ServerEvent):
     pickers: list[Picker]
 
 
+class DownloadNoticeEvent(ServerEvent):
+    """One toast update for a download into the open folder; the three states of a download share an id."""
+
+    type: Literal["download.notice"] = "download.notice"
+    id: str = Field(pattern=r"^download-[0-9]+$")
+    state: Literal["started", "done", "failed"]
+    message: str = Field(max_length=500)  # plain text; the page never reads it as HTML
+
+
 class PanelPropsEvent(ServerEvent):
     """New panel props pushed from another tab or a download."""
 

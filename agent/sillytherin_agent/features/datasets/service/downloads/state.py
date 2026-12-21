@@ -34,8 +34,10 @@ from sillytherin_agent.shared.errors import WorkspaceError
 log = logging.getLogger(__name__)
 
 from sillytherin_agent.features.datasets.service.downloads.callbacks import (
+    Announce,
     FreeBytes,
     Notify,
+    OpenFolder,
     PanelSnapshot,
     PropsFor,
     Resolve,
@@ -70,6 +72,8 @@ class DatasetState(Generic[PanelSnapshot]):
         pool: DatasetPool | None = None,
         created: CreatedDatasets | None = None,
         views: ProjectViews | None = None,
+        open_folder: OpenFolder | None = None,
+        announce: Announce | None = None,
     ):
         root = config.workspace_root(root)
         self.settings = settings or DatasetsSettings()
@@ -91,6 +95,8 @@ class DatasetState(Generic[PanelSnapshot]):
         self.views = views or ProjectViews(
             self.pool, root
         )  # what each project's kernel may read
+        self.open_folder = open_folder  # the folder direct downloads are saved into
+        self.announce = announce  # sends a toast update to the starting chat
         self.rev = 0  # datasets_rev for NotebookProps
         self.datasets: dict[
             str, list[ProjectDataset]
@@ -256,6 +262,12 @@ class DatasetState(Generic[PanelSnapshot]):
         if self.jobs_on_entry(entry_id):
             return 0
         return self.pool.remove_unused_entry(entry_id)
+
+    def folder_free_bytes(self, job: Job | None = None) -> int:
+        """Free bytes where the job writes: its open folder, else the workspace root."""
+        if job is not None and job.direct is not None:
+            return self.free_bytes(Path(job.direct.root))
+        return self.free_bytes(self.root)
 
     def job_folder(self, job: Job) -> Path:
         return self.pool.partial_dir() / f"job-{job.id}"

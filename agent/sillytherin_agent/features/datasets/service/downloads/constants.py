@@ -16,6 +16,12 @@ STARTED_NOTE = (
     "Downloading in the background. The user can keep chatting; you'll be told "
     "when it's ready. Don't read the files until then."
 )
+DIRECT_STARTED_NOTE = (
+    "Downloading in the background. The files are saved straight into the user's open folder, "
+    "not as a dataset card. You'll be told when it's done. Don't read the files until then."
+)
+NOTICE_MAX_CHARS = 500  # longest toast message sent to the page
+TEMP_SUFFIX = ".part-"  # hidden temp name: .<name>.part-<job id>
 READY_NOTE = "Already downloaded. The files are ready to use at these paths."
 LINK_READY_NOTE = "Tell the user: This file is already in your datasets. Give them the path; nothing was downloaded."
 REF_PREFIXES = {

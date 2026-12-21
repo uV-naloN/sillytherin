@@ -7,6 +7,8 @@ from typing import TypeVar
 from sillytherin_agent.features.datasets.models import (
     DatasetPlan,
 )
+from sillytherin_agent.features.workspace.models import WorkspaceRoot
+from sillytherin_agent.shared.ui import DownloadNotice
 
 Send = Callable[
     [str, str], Awaitable[bool]
@@ -16,6 +18,13 @@ Send = Callable[
 Approve = Callable[
     [DatasetPlan, int], Awaitable[bool]
 ]  # (plan, download_bytes) -> Download?
+
+
+OpenFolder = Callable[[str], WorkspaceRoot]  # project_id -> the open folder
+
+Announce = Callable[
+    [str, DownloadNotice], Awaitable[bool]
+]  # (session_id, notice) -> delivered? (False when the chat is closed)
 
 
 PanelSnapshot = TypeVar("PanelSnapshot")

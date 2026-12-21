@@ -26,7 +26,7 @@ from sillytherin_agent.features.kaggle.models import KaggleAccountStatus
 from sillytherin_agent.features.kaggle.service import KAGGLE_SWITCH_ID, SignInPopup
 from sillytherin_agent.features.llm_provider.models import ModelSelection
 from sillytherin_agent.features.notebook.schemas import NotebookProps
-from sillytherin_agent.shared.ui import Picker, SettingSwitch
+from sillytherin_agent.shared.ui import DownloadNotice, Picker, SettingSwitch
 
 if TYPE_CHECKING:
     from sillytherin_agent.api.sessions import OpenChat
@@ -112,6 +112,20 @@ class ChatRegistry:
             return True
         except Exception:
             log.warning("Couldn't message chat %s", session_id, exc_info=True)
+            return False
+
+    async def announce(self, session_id: str, notice: DownloadNotice) -> bool:
+        """Send a download toast update to that chat; False when it's closed. Errors are swallowed."""
+        link = self._links.get(session_id)
+        if link is None:
+            return False
+        try:
+            await link.poster.show_download(notice)
+            return True
+        except Exception:
+            log.warning(
+                "Couldn't show a download toast in chat %s", session_id, exc_info=True
+            )
             return False
 
     async def resend_settings(
