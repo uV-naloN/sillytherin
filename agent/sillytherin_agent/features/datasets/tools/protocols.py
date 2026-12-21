@@ -9,7 +9,10 @@ from sillytherin_agent.features.datasets.schemas import (
     DirectStarted,
     DownloadStarted,
 )
-from sillytherin_agent.features.datasets.service.downloads import Approve
+from sillytherin_agent.features.datasets.service.downloads import (
+    Approve,
+    ApproveFolder,
+)
 
 if TYPE_CHECKING:
     from sillytherin_agent.features.datasets.tools.describe import ChatLooks
@@ -54,6 +57,8 @@ class DatasetDownloader(ProjectDatasetLookup, Protocol):
         ref: str,
         files: list[str] | None = None,
         *,
+        folder: str | None = None,
+        approve_folder: ApproveFolder,
         pasted_links: frozenset[str] = frozenset(),
     ) -> DirectStarted: ...
 
@@ -88,6 +93,7 @@ class DatasetToolContext(Protocol):
         str
     ]  # links the user really pasted; only these may be downloaded
     approve_download: Approve
+    approve_folder: ApproveFolder
     confirm_retry: ConfirmRetry
     approve_delete: ApproveDelete
     looked: "ChatLooks"  # undescribed datasets the assistant looked at in this chat

@@ -74,7 +74,8 @@ class DownloadStarted(TypedDict):
 class DirectStarted(TypedDict):
     status: DatasetStatus  # queued / downloading
     download_bytes: int  # sum of the planned file sizes
-    destination: str  # "." or "/work"
+    destination: str  # the root label, plus the folder when one is named: "./data"
+    new_folder: bool  # the folder is created by this download
     files: list[FileView]  # at most 100, paths like ./train.csv
     skipped_hidden: int  # files left out because a name starts with "."
     license: str | None  # None for a pasted link

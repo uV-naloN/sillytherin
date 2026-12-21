@@ -29,6 +29,7 @@ from sillytherin_agent.features.datasets.service.created_files import CreatedDat
 from sillytherin_agent.features.datasets.service.downloads.callbacks import (
     Announce,
     Approve,
+    ApproveFolder,
     FreeBytes,
     Notify,
     OpenFolder,
@@ -208,10 +209,18 @@ class DatasetService(Generic[PanelSnapshot]):
         ref: str,
         files: list[str] | None = None,
         *,
+        folder: str | None = None,
+        approve_folder: ApproveFolder,
         pasted_links: frozenset[str] = frozenset(),
     ) -> DirectStarted:
         return await self.direct.request(
-            project_id, session_id, ref, files, pasted_links=pasted_links
+            project_id,
+            session_id,
+            ref,
+            files,
+            folder=folder,
+            approve_folder=approve_folder,
+            pasted_links=pasted_links,
         )
 
     async def request_kaggle_import(

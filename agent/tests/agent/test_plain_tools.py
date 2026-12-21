@@ -94,7 +94,15 @@ class RecordingDatasets(FakeDatasets):
         return None
 
     async def request_direct(
-        self, project_id, session_id, ref, files=None, *, pasted_links=frozenset()
+        self,
+        project_id,
+        session_id,
+        ref,
+        files=None,
+        *,
+        folder=None,
+        approve_folder=None,
+        pasted_links=frozenset(),
     ):
         self.calls.append(("request_direct", project_id, session_id, ref, pasted_links))
         return DIRECT_STARTED
@@ -547,9 +555,9 @@ def test_bad_file_patterns_are_rejected(files: list[str]) -> None:
     assert failure_text(message).startswith("Invalid tool arguments (files:")
 
 
-@pytest.mark.parametrize("bad", [{"folder": "elsewhere"}, {"files": "a.csv"}])
+@pytest.mark.parametrize("bad", [{"folder": 3}, {"files": "a.csv"}])
 def test_wrong_types_are_rejected(bad: dict) -> None:
-    # Given a folder is named or files is a single string · When dataset_download is called
+    # Given folder is a number or files is a single string · When dataset_download is called
     # Then it fails with invalid arguments
     # Demonstrates: strict typing stays on
     arguments = {"ref": "hf:org/name", **bad}

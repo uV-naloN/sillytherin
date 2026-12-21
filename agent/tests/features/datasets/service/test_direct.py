@@ -72,6 +72,10 @@ class Harness:
         self.announced: list[tuple[str, DownloadNotice]] = []
         self.delivered = True
         self.plans: dict[str, DatasetPlan] = {}
+        self.resolved: list[str] = []  # catalog lookups
+        self.asked: list[tuple[str, int, int]] = []  # (folder label, files, bytes)
+        self.answer = True
+        self.on_ask: callable | None = None
         self.settings = DatasetsSettings(
             **{
                 "min_free_disk_mb": 0,
@@ -107,7 +111,14 @@ class Harness:
     async def resolve(
         self, source, source_id, files=None, *, max_files, revision=None, client=None
     ):
+        self.resolved.append(source_id)
         return self.plans.get(source_id) or self.plan(source_id)
+
+    async def approve(self, plan, label, count, download_bytes) -> bool:
+        self.asked.append((label, count, download_bytes))
+        if self.on_ask:
+            self.on_ask()
+        return self.answer
 
     async def announce(self, session_id, notice) -> bool:
         self.announced.append((session_id, notice))
@@ -153,6 +164,7 @@ class Harness:
 
     async def download(self, ref="hf:org/titanic", files=None, **kw):
         assert self.svc is not None
+        kw.setdefault("approve_folder", self.approve)
         return await self.svc.request_direct("p1", "s1", ref, files, **kw)
 
     def names(self) -> list[str]:
@@ -763,3 +775,333 @@ def test_same_files_twice_second_gets_name_taken(h) -> None:
     assert sorted(h.states()).count("failed") == 1
     failed = next(n for _, n in h.announced if n.state == "failed")
     assert "appeared" in failed.message
+
+
+def fetch(h, *, setup=None, **kw):
+    """Start the service, run `setup`, download once and wait for the job to end."""
+
+    async def scenario():
+        svc = await h.start()
+        if setup:
+            setup()
+        started = await h.download(**kw)
+        await svc.wait_idle()
+        return started
+
+    return run(scenario())
+
+
+def refused(h, **kw) -> WorkspaceError:
+    async def scenario():
+        await h.start()
+        await h.download(**kw)
+
+    return error_of(scenario())
+
+
+def while_queued(h, folder, change):
+    """A blocked download holds the only slot; `change` runs while the one into `folder` waits."""
+
+    async def scenario():
+        svc = await h.start()
+        h.behaviours = {"train.csv": "block"}
+        await h.download("hf:org/one")
+        await asyncio.wait_for(h.started.wait(), 2)
+        await h.download("hf:org/two", folder=folder)
+        change()
+        h.gate.set()
+        await svc.wait_idle()
+
+    run(scenario())
+    return [n.state for _, n in h.announced if n.id == "download-2"]
+
+
+def outside_of(h) -> Path:
+    folder = h.tmp_path / "outside"
+    folder.mkdir()
+    return folder
+
+
+def listed(folder: Path) -> list[str]:
+    return sorted(os.listdir(folder))
+
+
+BOTH = ["test.csv", "train.csv"]
+
+
+# ---- Files go into the named folder · service
+
+
+def test_files_go_into_named_folder(h) -> None:
+    (h.lab / "ABC").mkdir()
+    started = fetch(h, folder="ABC")
+    assert listed(h.lab / "ABC") == BOTH
+    assert h.names() == ["ABC"]
+    assert started["destination"] == "./ABC"
+    assert str(h.lab) not in json.dumps(started)
+
+
+def test_nested_folder(h) -> None:
+    (h.lab / "data" / "raw").mkdir(parents=True)
+    fetch(h, folder="data/raw")
+    assert listed(h.lab / "data" / "raw") == BOTH
+
+
+def test_folder_with_spaces(h) -> None:
+    (h.lab / "my data").mkdir()
+    fetch(h, folder="my data")
+    assert listed(h.lab / "my data") == BOTH
+
+
+@pytest.mark.parametrize("folder", [None, "", ".", "./"])
+def test_no_folder_is_the_top(h, folder) -> None:
+    started = fetch(h, folder=folder)
+    assert h.names() == BOTH
+    assert started["destination"] == "."
+
+
+def test_inside_shortcut_is_followed(h) -> None:
+    (h.lab / "real").mkdir()
+    (h.lab / "ABC").symlink_to(h.lab / "real")
+    started = fetch(h, folder="ABC")
+    assert listed(h.lab / "real") == BOTH
+    assert started["destination"] == "./ABC"
+
+
+def test_folder_is_a_file(h) -> None:
+    (h.lab / "ABC").write_text("mine")
+    error = refused(h, folder="ABC")
+    assert error.code == ErrorCode.NAME_TAKEN
+    assert error.details["taken"] == ["ABC"]
+    assert h.requested == [] and h.names() == ["ABC"]
+
+
+def test_middle_part_is_a_file(h) -> None:
+    (h.lab / "train.txt").write_text("mine")
+    error = refused(h, folder="train.txt/sub")
+    assert error.code == ErrorCode.NAME_TAKEN
+    assert error.details["taken"] == ["train.txt"]
+    assert h.requested == [] and h.names() == ["train.txt"]
+
+
+def test_same_name_inside_folder_is_taken(h) -> None:
+    (h.lab / "ABC").mkdir()
+    (h.lab / "ABC" / "train.csv").write_text("mine")
+    assert refused(h, folder="ABC").code == ErrorCode.NAME_TAKEN
+    assert (h.lab / "ABC" / "train.csv").read_text() == "mine"
+    assert h.requested == []
+
+
+# ---- Missing folders · service
+
+
+def test_missing_folder_is_created(h) -> None:
+    started = fetch(h, folder="ABC")
+    assert listed(h.lab / "ABC") == BOTH
+    assert started["new_folder"] is True
+    assert "new folder ./ABC/" in h.announced[0][1].message
+
+
+def test_existing_folder_is_not_reported_new(h) -> None:
+    (h.lab / "ABC").mkdir()
+    assert fetch(h, folder="ABC")["new_folder"] is False
+
+
+def test_queued_job_has_not_created_folder(tmp_path) -> None:
+    h = Harness(tmp_path, parallel_downloads=0)
+
+    async def scenario():
+        await h.start()
+        await h.download(folder="ABC")
+
+    run(scenario())
+    assert h.names() == []
+
+
+def test_failed_download_keeps_confirmed_folders(h) -> None:
+    (h.lab / "data").mkdir()
+    h.behaviours["test.csv"] = "error"
+    fetch(h, folder="data/new/raw")
+    assert listed(h.lab / "data" / "new" / "raw") == []
+    assert h.states()[-1] == "failed"
+
+
+def test_failed_download_keeps_existing_folder(h) -> None:
+    (h.lab / "ABC").mkdir()
+    h.behaviours["test.csv"] = "error"
+    fetch(h, folder="ABC")
+    assert listed(h.lab / "ABC") == []
+
+
+def test_cancelled_download_keeps_confirmed_folder(h) -> None:
+    h.behaviours["train.csv"] = "block"
+
+    async def scenario():
+        svc = await h.start()
+        await h.download(folder="ABC")
+        await asyncio.wait_for(h.started.wait(), 2)
+        await svc.close()
+
+    run(scenario())
+    assert listed(h.lab / "ABC") == []
+
+
+def test_no_space_creates_nothing(h) -> None:
+    h.disk.lab_free = 0
+    assert refused(h, folder="ABC").code == ErrorCode.NO_SPACE
+    assert h.names() == [] and h.asked == []
+
+
+def test_existing_folder_removed_while_queued(tmp_path) -> None:
+    h = Harness(tmp_path, parallel_downloads=1)
+    (h.lab / "ABC").mkdir()
+    states = while_queued(h, "ABC", (h.lab / "ABC").rmdir)
+    assert states[-1] == "failed"
+    assert not (h.lab / "ABC").exists()
+
+
+# ---- Confirmation for a new folder · service
+
+
+def test_new_folder_asks_once(h) -> None:
+    fetch(h, folder="ABC")
+    assert h.asked == [("./ABC", 2, 2 * len(BODY))]
+    assert listed(h.lab / "ABC") == BOTH
+
+
+def test_existing_folder_is_not_asked(h) -> None:
+    (h.lab / "ABC").mkdir()
+    fetch(h, folder="ABC")
+    assert h.asked == []
+
+
+def test_no_folder_is_not_asked(h) -> None:
+    fetch(h, folder=None)
+    assert h.asked == []
+
+
+def test_nested_new_folder_asks_once(h) -> None:
+    fetch(h, folder="data/new/raw")
+    assert [label for label, _, _ in h.asked] == ["./data/new/raw"]
+
+
+def test_skip_creates_nothing(h) -> None:
+    h.answer = False
+
+    async def scenario():
+        svc = await h.start()
+        with pytest.raises(WorkspaceError) as caught:
+            await h.download(folder="ABC")
+        return caught.value, svc.active_jobs()
+
+    error, jobs = run(scenario())
+    assert error.code == ErrorCode.DECLINED
+    assert not jobs and h.names() == [] and h.requested == [] and h.states() == []
+
+
+def test_refused_folder_is_not_asked(h) -> None:
+    assert refused(h, folder="../x").code == ErrorCode.NO_PERMISSION
+    assert h.asked == []
+
+
+def test_name_taken_while_asking(h) -> None:
+    def take():
+        (h.lab / "ABC").mkdir()
+        (h.lab / "ABC" / "train.csv").write_text("mine")
+
+    h.on_ask = take
+    assert refused(h, folder="ABC").code == ErrorCode.NAME_TAKEN
+    assert (h.lab / "ABC" / "train.csv").read_text() == "mine"
+    assert h.requested == []
+
+
+def test_shortcut_swapped_in_while_asking(h) -> None:
+    outside = outside_of(h)
+    h.on_ask = lambda: (h.lab / "ABC").symlink_to(outside)
+    assert refused(h, folder="ABC").code == ErrorCode.NO_PERMISSION
+    assert listed(outside) == [] and h.requested == []
+
+
+def test_space_gone_while_asking(h) -> None:
+    h.on_ask = lambda: setattr(h.disk, "lab_free", 0)
+    assert refused(h, folder="ABC").code == ErrorCode.NO_SPACE
+    assert h.names() == []
+
+
+# ---- Refused folders · service
+
+
+@pytest.mark.parametrize(
+    "folder",
+    ["../other-project", "/home/me/Downloads", "~/Downloads", "~", "data/../../x"],
+)
+def test_outside_text_is_refused(h, folder) -> None:
+    error = refused(h, folder=folder)
+    assert error.code == ErrorCode.NO_PERMISSION
+    assert error.details["reason"] == "outside"
+    assert h.resolved == [] and h.names() == []
+
+
+def test_shortcut_to_outside_is_refused(h) -> None:
+    outside = outside_of(h)
+    (h.lab / "ABC").symlink_to(outside)
+    assert refused(h, folder="ABC").details["reason"] == "outside"
+    assert listed(outside) == [] and h.requested == []
+
+
+def test_new_folder_under_outside_shortcut(h) -> None:
+    outside = outside_of(h)
+    (h.lab / "ABC").symlink_to(outside)
+    assert refused(h, folder="ABC/new").details["reason"] == "outside"
+    assert listed(outside) == [] and h.asked == []
+
+
+def test_shortcut_swapped_in_while_queued(tmp_path) -> None:
+    h = Harness(tmp_path, parallel_downloads=1)
+    outside = outside_of(h)
+    (h.lab / "ABC").mkdir()
+
+    def swap():
+        (h.lab / "ABC").rmdir()
+        (h.lab / "ABC").symlink_to(outside)
+
+    assert while_queued(h, "ABC", swap)[-1] == "failed"
+    assert listed(outside) == []
+
+
+@pytest.mark.parametrize("folder", [".git/hooks", "data/.cache"])
+def test_hidden_folder_is_refused(h, folder) -> None:
+    error = refused(h, folder=folder)
+    assert error.code == ErrorCode.NO_PERMISSION
+    assert error.details["reason"] == "hidden"
+    assert h.resolved == [] and h.names() == []
+
+
+def test_shortcut_into_hidden_folder_is_refused(h) -> None:
+    (h.lab / ".git").mkdir()
+    (h.lab / "ABC").symlink_to(h.lab / ".git")
+    assert refused(h, folder="ABC").details["reason"] == "hidden"
+    assert listed(h.lab / ".git") == []
+
+
+@pytest.mark.parametrize("folder", ["a\nb", "a`b"])
+def test_bad_character_is_refused(h, folder) -> None:
+    assert refused(h, folder=folder).details["reason"] == "bad_name"
+    assert h.resolved == [] and h.names() == []
+
+
+def test_long_name_is_refused(h) -> None:
+    assert refused(h, folder="x" * 256).details["reason"] == "too_long"
+    assert h.resolved == [] and h.names() == []
+
+
+def test_folder_replaced_by_a_file_while_queued(tmp_path) -> None:
+    h = Harness(tmp_path, parallel_downloads=1)
+    (h.lab / "ABC").mkdir()
+
+    def swap():
+        (h.lab / "ABC").rmdir()
+        (h.lab / "ABC").write_text("mine")
+
+    assert while_queued(h, "ABC", swap)[-1] == "failed"
+    assert (h.lab / "ABC").read_text() == "mine"

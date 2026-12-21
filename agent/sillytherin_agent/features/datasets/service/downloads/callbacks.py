@@ -20,6 +20,11 @@ Approve = Callable[
 ]  # (plan, download_bytes) -> Download?
 
 
+ApproveFolder = Callable[
+    [DatasetPlan, str, int, int], Awaitable[bool]
+]  # (plan, folder label, file count, download_bytes) -> Download?
+
+
 OpenFolder = Callable[[str], WorkspaceRoot]  # project_id -> the open folder
 
 Announce = Callable[
