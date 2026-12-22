@@ -11,7 +11,11 @@ from sillytherin_agent.features.workspace.constants import (
     LIST_MAX_ENTRIES,
     SPECIAL_FILES_NOTE,
 )
-from sillytherin_agent.features.workspace.models import WorkspaceFile, WorkspaceListing
+from sillytherin_agent.features.workspace.models import (
+    FocusedFile,
+    WorkspaceFile,
+    WorkspaceListing,
+)
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
 OUTSIDE_MESSAGE = "No permission: that path is outside the open folder."
@@ -21,6 +25,35 @@ SPECIAL_MESSAGE = "No permission: that is a special system file, not a document.
 NOT_FOUND_FILE_MESSAGE = (
     "No file at that path. Call workspace_list to see what is there."
 )
+NONE_OPEN_MESSAGE = (
+    "No file is open in JupyterLab. Tell the user and ask them to open one."
+)
+NOT_A_FILE_MESSAGE = "The tab in front is not a file."
+LAST_FILE_MESSAGE = (
+    "The last file the user worked in is {last_file}. Read it with workspace_read (notebook_read for a notebook) "
+    "and tell the user which file you read, as last saved."
+)
+NO_LAST_FILE_MESSAGE = "Ask the user which file they mean."
+NOTEBOOK_IN_FRONT_MESSAGE = "A notebook is in front. Use notebook_read for it."
+PREVIEW_MESSAGE = (
+    "A preview is in front, not the file's editor. Ask the user to open the file in the editor, "
+    "or read the saved version with workspace_read."
+)
+MOVED_MESSAGE = "The user switched tabs during the read. Call open_file_read again."
+HIDDEN_DECLINED_MESSAGE = (
+    "The user did not allow reading this hidden file. Do not read it another way."
+)
+NO_PAGE_MESSAGE = (
+    "This chat is not connected to JupyterLab, so no open file can be seen."
+)
+NO_FOLDER_MESSAGE = (
+    "The agent was started without an open folder, so open files can't be checked or read. "
+    "Tell the user."
+)
+NOT_ON_DISK_MESSAGE = (
+    "That file is no longer in the open folder. Ask the user to save it first."
+)
+BAD_PAGE_ANSWER_MESSAGE = "JupyterLab sent an answer that can't be used."
 FILE_TYPE_RE = re.compile(r"^[a-z0-9]{1,16}$")
 UTF8_MAX_CHAR_BYTES = 4
 
@@ -325,3 +358,141 @@ def number_lines(text: str, first: int) -> str:
     if tail:
         rows.append(tail)
     return "".join(f"{first + index}: {row}" for index, row in enumerate(rows))
+
+
+def focused_state_error(state: str, last_file: str = "") -> WorkspaceError:
+    """Why the tab in front can't be read: nothing open, not a file, a notebook, a preview, or switched meanwhile."""
+    if state == "not_a_file":
+        advice = (
+            LAST_FILE_MESSAGE.format(last_file=last_file)
+            if last_file
+            else NO_LAST_FILE_MESSAGE
+        )
+        details = {"reason": state} | ({"last_file": last_file} if last_file else {})
+        return WorkspaceError(
+            ErrorCode.NOT_FOUND, f"{NOT_A_FILE_MESSAGE} {advice}", details
+        )
+    code, reason, message = {
+        "none": (ErrorCode.NOT_FOUND, "none_open", NONE_OPEN_MESSAGE),
+        "notebook": (ErrorCode.NOT_TEXT, "notebook", NOTEBOOK_IN_FRONT_MESSAGE),
+        "preview": (ErrorCode.NOT_TEXT, "preview", PREVIEW_MESSAGE),
+        "moved": (ErrorCode.STALE, "moved", MOVED_MESSAGE),
+    }[state]
+    return WorkspaceError(code, message, {"reason": reason})
+
+
+def is_hidden(path: str) -> bool:
+    """Whether the file or a folder on its relative path starts with "."."""
+    return any(part.startswith(".") for part in path.split("/"))
+
+
+def hidden_declined_error() -> WorkspaceError:
+    """The user pressed Skip, or did not answer, for a hidden file."""
+    return WorkspaceError(
+        ErrorCode.DECLINED, HIDDEN_DECLINED_MESSAGE, {"reason": "hidden"}
+    )
+
+
+def no_page_error() -> WorkspaceError:
+    """The chat runs in the app's own page, which has no JupyterLab tabs."""
+    return WorkspaceError(ErrorCode.NOT_FOUND, NO_PAGE_MESSAGE, {"reason": "no_page"})
+
+
+def no_folder_error() -> WorkspaceError:
+    """Without a folder given at start there is nothing to check an open file against."""
+    return WorkspaceError(
+        ErrorCode.NO_PERMISSION, NO_FOLDER_MESSAGE, {"reason": "no_folder"}
+    )
+
+
+def not_on_disk_error() -> WorkspaceError:
+    """The tab is still open, but its file was deleted or moved."""
+    return WorkspaceError(
+        ErrorCode.NOT_FOUND, NOT_ON_DISK_MESSAGE, {"reason": "not_on_disk"}
+    )
+
+
+def bad_page_answer_error() -> WorkspaceError:
+    """The page's answer has a missing or wrongly typed field."""
+    return WorkspaceError(ErrorCode.BAD_PAYLOAD, BAD_PAGE_ANSWER_MESSAGE)
+
+
+def cut_page_text(text: str, max_bytes: int) -> tuple[str, int]:
+    """The longest start of the page's text within max_bytes, cut on a whole character, and its size in bytes."""
+    # half of a broken character can't be encoded, so it becomes "?"
+    kept = text.encode("utf-8", "replace")[:max_bytes].decode("utf-8", "ignore")
+    return kept, len(kept.encode("utf-8"))
+
+
+def count_lines(text: str) -> int:
+    """Lines in a text: its newlines, plus an unterminated last line."""
+    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+
+
+def focused_file_to_json(file: FocusedFile) -> str:
+    """The file in front as the model reads it: kind "open_file", unsaved_changes, sizes and content."""
+    result: dict[str, object] = {
+        "root": file.root_label,
+        "path": file.path,
+        "kind": "open_file",
+        "unsaved_changes": file.unsaved,
+        "size_bytes": file.size_bytes,
+        "lines": file.lines,
+        "content": file.content,
+    }
+    if file.start_line is not None:
+        result["content"] = number_lines(file.content, file.start_line)
+        result["start_line"] = file.start_line
+        result["end_line"] = file.start_line + file.lines - 1
+    if file.truncated:
+        result["truncated"] = True
+        result["bytes_read"] = file.bytes_read
+    if file.start_line is not None or file.truncated:
+        result["file_lines"] = file.file_lines
+    note = focused_note(file)
+    if note is not None:
+        result["note"] = note
+    return json.dumps(result)
+
+
+def focused_note(file: FocusedFile) -> str | None:
+    """The note for a result that was cut or ran past the end of the open file; None otherwise."""
+    start = file.start_line or 1
+    end = start + file.lines - 1
+    if file.truncated:
+        complete = file.content.endswith("\n")
+        if end <= start and not complete:
+            return (
+                f"Line {start:,} is longer than the {file.bytes_read:,} bytes that were read, so only its start "
+                f"is returned; the open file has {file.size_bytes:,} bytes. Tell the user the line was cut; "
+                "this tool cannot read the rest of a single line."
+            )
+        shown = (
+            f"Only the first {file.bytes_read:,} of {file.size_bytes:,} bytes of the open file were read"
+            if file.start_line is None
+            else f"Lines {start:,} to {end:,} are returned, cut at {file.bytes_read:,} bytes"
+        )
+        incomplete = "" if complete else ", and the last line may be incomplete"
+        return (
+            f"{shown}{incomplete}. Tell the user it was cut and say its total size. "
+            f"To continue, call open_file_read with start_line {end + 1 if complete else end:,}."
+        )
+    if file.ran_past_end:
+        return (
+            f"The file ends at line {file.file_lines:,}; lines {start:,} to {end:,} are returned. "
+            "Tell the user the file ends there."
+        )
+    return None
+
+
+def focused_step_line(file: FocusedFile) -> str:
+    """One line for the chat step: counts and whether unsaved changes are included, never names or content."""
+    if file.start_line is None:
+        counted = f"Read {file.lines:,} {'line' if file.lines == 1 else 'lines'}"
+    else:
+        counted = (
+            f"Read lines {file.start_line:,} to {file.start_line + file.lines - 1:,}"
+        )
+    cut = f" (cut at {file.bytes_read:,} bytes)" if file.truncated else ""
+    unsaved = ", unsaved changes included" if file.unsaved else ""
+    return f"{counted}{cut}{unsaved}."

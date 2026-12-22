@@ -14,5 +14,8 @@ SCAN_CHUNK_BYTES = (
     65_536  # bytes read at a time while counting lines toward a chosen start line
 )
 SCAN_MAX_BYTES = 1_073_741_824  # default cap on the bytes counted before the start line
+PAGE_TEXT_MAX_BYTES = (
+    524_288  # most text asked from the page at once, whatever read_max_bytes says
+)
 PATH_MAX_CHARS = 1024
 PATTERN_MAX_CHARS = 200

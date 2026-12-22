@@ -28,6 +28,7 @@ from sillytherin_agent.features.app_settings.repository import SqlAppSettings
 from sillytherin_agent.features.app_settings.service import AppSettings
 from sillytherin_agent.features.chat.service.session_init import (
     HISTORY_KEY,
+    PAGE_FILES_KEY,
     PAGE_NOTEBOOK_KEY,
     pickers_for,
     switches_for,
@@ -89,8 +90,13 @@ from sillytherin_agent.features.provider_keys.service import ProviderKeyService
 from sillytherin_agent.features.web.service import SearchService
 from sillytherin_agent.features.web.tools import read_page, web_search
 from sillytherin_agent.features.web.tools.protocols import SearchAccess
-from sillytherin_agent.features.workspace.service import WorkspaceFiles
+from sillytherin_agent.features.workspace.service import (
+    ApproveHidden,
+    PageFiles,
+    WorkspaceFiles,
+)
 from sillytherin_agent.features.workspace.tools import list as workspace_list
+from sillytherin_agent.features.workspace.tools import open_file
 from sillytherin_agent.features.workspace.tools import read as workspace_read
 from sillytherin_agent.features.workspace.tools.protocols import WorkspaceAccess
 from sillytherin_agent.shared.clock import utc_now
@@ -121,6 +127,7 @@ WORKSPACE_TOOLS: tuple[BaseTool, ...] = tuple(
         dataset_describe.dataset_describe,
         workspace_list.workspace_list,
         workspace_read.workspace_read,
+        open_file.open_file_read,
     )
 )
 _STEP_TITLE_FUNCTIONS = (
@@ -136,6 +143,7 @@ _STEP_TITLE_FUNCTIONS = (
     dataset_describe.step_title,
     workspace_list.step_title,
     workspace_read.step_title,
+    open_file.step_title,
 )
 _STEP_TITLES = {
     native_tool.name: (native_tool, step_title)
@@ -159,7 +167,9 @@ NOTEBOOK_TOOL_NAMES = frozenset({"notebook_read", "notebook_run", "notebook_edit
 DATASET_TOOL_NAMES = frozenset(
     {"dataset_download", "dataset_list", "dataset_delete", "dataset_describe"}
 )
-WORKSPACE_FILE_TOOL_NAMES = frozenset({"workspace_list", "workspace_read"})
+WORKSPACE_FILE_TOOL_NAMES = frozenset(
+    {"workspace_list", "workspace_read", "open_file_read"}
+)
 
 
 def bind_service(native_tool: BaseTool, keyword: str, service: object) -> BaseTool:
@@ -301,6 +311,10 @@ class TurnToolContext:
         None  # lists the open folder; None only in tests that need no listing
     )
     users_notebook: bool = False  # the notebook is the user's own (JupyterLab)
+    page_files: PageFiles | None = (
+        None  # the file in front in JupyterLab; None in the app's own page
+    )
+    approve_hidden: ApproveHidden = open_file.ask_approval
 
 
 class TurnDatasets(DatasetAccess, Protocol):
@@ -334,6 +348,8 @@ def build_tool_context_factory(
             looked=looked,
             search=search,
             workspace=workspace,
+            page_files=chat.get(PAGE_FILES_KEY),
+            approve_hidden=open_file.ask_approval,
         )
 
     return tool_context_for

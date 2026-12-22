@@ -3,9 +3,11 @@
 from typing import Protocol
 
 from sillytherin_agent.features.workspace.models import (
+    FocusedFile,
     WorkspaceFile,
     WorkspaceListing,
 )
+from sillytherin_agent.features.workspace.service import ApproveHidden, PageFiles
 
 
 class WorkspaceLister(Protocol):
@@ -24,8 +26,19 @@ class WorkspaceReader(Protocol):
     ) -> WorkspaceFile | WorkspaceListing: ...
 
 
-class WorkspaceAccess(WorkspaceLister, WorkspaceReader, Protocol):
-    """Everything the workspace tools use: list a folder, read a file."""
+class FocusedFileReader(Protocol):
+    async def read_focused(
+        self,
+        project_id: str,
+        page: PageFiles | None,
+        approve_hidden: ApproveHidden,
+        start_line: int | None = None,
+        end_line: int | None = None,
+    ) -> FocusedFile: ...
+
+
+class WorkspaceAccess(WorkspaceLister, WorkspaceReader, FocusedFileReader, Protocol):
+    """Everything the workspace tools use: list a folder, read a file, read the file in front."""
 
 
 class WorkspaceToolContext(Protocol):
@@ -33,6 +46,8 @@ class WorkspaceToolContext(Protocol):
 
     workspace: WorkspaceAccess
     project_id: str  # the chat's project; the model can never choose it
+    page_files: PageFiles | None  # None when the chat is not connected to JupyterLab
+    approve_hidden: ApproveHidden
 
 
 def resolve_workspace(

@@ -29,6 +29,9 @@ SETTINGS_KEY = "settings"
 PAGE_NOTEBOOK_KEY = (
     "page_notebook"  # the notebook open in JupyterLab, when this chat works on it
 )
+PAGE_FILES_KEY = (
+    "page_files"  # the file in front in JupyterLab, when this chat is connected to it
+)
 IN_FLIGHT_KEY = "in_flight_turn"  # the running reply's InFlightTurn, so a shutdown can save its finished steps
 FLUSHED_KEY = "turn_flushed"  # set once a shutdown saved the running reply; the turn must not save over it
 WORK_KEY = (

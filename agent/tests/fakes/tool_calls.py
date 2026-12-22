@@ -129,7 +129,7 @@ class FakeDatasets:
 
 
 class FakeWorkspace:
-    """workspace_list and workspace_read answer from here: an empty top folder, an empty file."""
+    """The workspace tools answer from here: an empty top folder, an empty file, an empty file in front."""
 
     def list_folder(self, project_id, path="", pattern=""):
         from sillytherin_agent.features.workspace.constants import LAB_ROOT_LABEL
@@ -141,6 +141,13 @@ class FakeWorkspace:
         from sillytherin_agent.features.workspace.models import WorkspaceFile
 
         return WorkspaceFile(".", path, 0, 0, "")
+
+    async def read_focused(
+        self, project_id, page, approve_hidden, start_line=None, end_line=None
+    ):
+        from sillytherin_agent.features.workspace.models import FocusedFile
+
+        return FocusedFile(".", "config.yaml", 0, 0, "", False, 0)
 
 
 class FakeSearch:
