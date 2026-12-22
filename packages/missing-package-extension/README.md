@@ -18,13 +18,15 @@ A cell whose run must not repeat is marked first with the `missing-package:insta
 
 A second plugin, `@jupyterlab/missing-package-extension:panel`, adds a **Packages** tab to the left sidebar. It lists the packages that the current notebook's kernel can import, and says when the notebook is not using a venv, so packages cannot be changed. The list is read through the notebook's own kernel while the panel is open, and again after a cell runs or a package is installed automatically.
 
-In a venv notebook, a package can be added by name, with an optional exact version. The name and version are checked in the panel and again in the kernel; installer options, addresses and file paths are not accepted. A package that is already installed is not changed. The result says which other packages changed version, and whether the notebook must be restarted; it never restarts by itself.
+The header names the notebook and has a refresh button. Below it, two tabs share the space: **Installed**, with the number of packages and a box that filters them by name, and **Browse PyPI**.
 
-Each row of a venv notebook has **Update**, for the newest compatible version, and **Version…**, for one exact version. A package that the notebook needs in order to run is changed only after a warning is accepted. The result says which other packages moved, whether the notebook must be restarted, and whether another package's requirement is no longer met.
+In a venv notebook, the **+** button opens a form that adds a package by name, with an optional exact version. The name and version are checked in the panel and again in the kernel; installer options, addresses and file paths are not accepted. A package that is already installed is not changed. The result says which other packages changed version, and whether the notebook must be restarted; it never restarts by itself.
 
-**Remove** uninstalls a package after a confirmation that names the installed packages that need it. It is disabled for `pip` and for a package that the notebook needs in order to run, and the kernel refuses those too. Packages that only the removed one needed stay installed. `%pip uninstall` in a cell is not affected.
+Each row of a venv notebook shows its actions as icons while the pointer or the keyboard focus is on it: update to the newest compatible version, change to one exact version, and remove. A package that the notebook needs in order to run is changed only after a warning is accepted. The result says which other packages moved, whether the notebook must be restarted, and whether another package's requirement is no longer met.
 
-The **Browse PyPI** section lists the package names on pypi.org, A to Z, a page at a time. Jupyter Server downloads the list on first use and keeps it, so it can be up to a day old. Installs use the notebook venv's own configured index, so with a private index the two can differ.
+The remove icon uninstalls a package after a confirmation that names the installed packages that need it. It is disabled for `pip` and for a package that the notebook needs in order to run, and the kernel refuses those too. Packages that only the removed one needed stay installed. `%pip uninstall` in a cell is not affected.
+
+The **Browse PyPI** tab lists the package names on pypi.org, A to Z, a page at a time. Jupyter Server downloads the list on first use and keeps it, so it can be up to a day old. Installs use the notebook venv's own configured index, so with a private index the two can differ.
 
 A row on screen also shows the package's latest version and a one-line description. They are read from `https://pypi.org/pypi/<name>/json` through Jupyter Server, one package at a time, only for rows that stay on screen for a moment, and kept for an hour. If one cannot be read, that row says "Details unavailable".
 

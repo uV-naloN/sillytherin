@@ -4,17 +4,23 @@
 import { Notification } from '@jupyterlab/apputils';
 import type { ITranslator, TranslationBundle } from '@jupyterlab/translation';
 import { nullTranslator } from '@jupyterlab/translation';
-import { VDomRenderer } from '@jupyterlab/ui-components';
-import type { Message } from '@lumino/messaging';
+import type { LabIcon } from '@jupyterlab/ui-components';
+import {
+  addIcon,
+  deleteIcon,
+  downloadIcon,
+  editIcon,
+  VDomRenderer
+} from '@jupyterlab/ui-components';
 import * as React from 'react';
 import { askVersion, confirmEssential, confirmRemove } from './changedialogs';
 import type { IPackage } from './kernelcode';
 import type { PackagesModel } from './packagesmodel';
 import type { IPackageSpec } from './packagespec';
-import { parseSpec } from './packagespec';
+import { canonicalName, parseSpec } from './packagespec';
 
 /**
- * The sidebar panel that lists the current notebook's packages.
+ * The list of the current notebook's packages.
  */
 export class PackagesPanel extends VDomRenderer<PackagesModel> {
   constructor(model: PackagesModel, translator?: ITranslator) {
@@ -23,31 +29,13 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
     this.addClass('jp-PackagesPanel');
   }
 
-  protected onAfterShow(msg: Message): void {
-    super.onAfterShow(msg);
-    this.model?.setVisible(true);
-  }
-
-  protected onBeforeHide(msg: Message): void {
-    this.model?.setVisible(false);
-    super.onBeforeHide(msg);
-  }
-
   protected render(): JSX.Element {
     const model = this.model;
     if (!model) {
       return <></>;
     }
     const trans = this._trans;
-    const { state, title } = model;
-    const refresh = (
-      <button
-        className="jp-mod-styled jp-PackagesPanel-refresh"
-        onClick={() => void model.refresh()}
-      >
-        {trans.__('Refresh')}
-      </button>
-    );
+    const { state } = model;
     let message: string | null = null;
     switch (state.kind) {
       case 'noNotebook':
@@ -70,50 +58,32 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
       case 'ready':
         break;
     }
-    return (
-      <>
-        <div className="jp-PackagesPanel-header">
-          <span>{title ?? trans.__('Packages')}</span>
-          {state.kind === 'ready' && state.refreshing ? (
-            <span> {trans.__('Updating…')}</span>
+    if (state.kind !== 'ready') {
+      return (
+        <div className="jp-PackagesPanel-message" role="status">
+          {message}
+          {state.kind === 'error' ? (
+            <button
+              className="jp-PackagesPanel-button"
+              onClick={() => void model.refresh()}
+            >
+              {trans.__('Refresh')}
+            </button>
           ) : null}
         </div>
-        {message !== null ? (
-          <div className="jp-PackagesPanel-message" role="status">
-            {message}
-          </div>
-        ) : null}
-        {state.kind === 'ready' && !state.venv ? (
-          <div className="jp-PackagesPanel-notice">
-            {trans.__(
-              'Read-only: this notebook is not using a venv, so packages cannot be added, updated or removed here.'
-            )}
-          </div>
-        ) : null}
-        {state.kind === 'ready' ? (
-          <AddForm
-            disabled={!state.venv || model.busy}
-            trans={trans}
-            onAdd={spec => void model.add(spec)}
-          />
-        ) : null}
-        {state.kind === 'ready' ? (
-          <ul className="jp-PackagesPanel-list">
-            {state.packages.map(item => (
-              <PackageRow
-                key={item.name}
-                item={item}
-                disabled={!state.venv || model.busy}
-                trans={trans}
-                onUpdate={() => void this._update(item)}
-                onVersion={() => void this._pickVersion(item)}
-                onRemove={() => void this._remove(item)}
-              />
-            ))}
-          </ul>
-        ) : null}
-        {state.kind === 'ready' || state.kind === 'error' ? refresh : null}
-      </>
+      );
+    }
+    return (
+      <InstalledList
+        packages={state.packages}
+        venv={state.venv}
+        busy={model.busy}
+        trans={trans}
+        onAdd={spec => void model.add(spec)}
+        onUpdate={item => void this._update(item)}
+        onVersion={item => void this._pickVersion(item)}
+        onRemove={item => void this._remove(item)}
+      />
     );
   }
 
@@ -174,17 +144,95 @@ export class PackagesPanel extends VDomRenderer<PackagesModel> {
 }
 
 /**
- * One package with its version.
+ * The filter, the add form and the rows.
+ */
+function InstalledList(props: {
+  packages: IPackage[];
+  venv: boolean;
+  busy: boolean;
+  trans: TranslationBundle;
+  onAdd: (spec: IPackageSpec) => void;
+  onUpdate: (item: IPackage) => void;
+  onVersion: (item: IPackage) => void;
+  onRemove: (item: IPackage) => void;
+}): JSX.Element {
+  const { packages, venv, busy, trans } = props;
+  const [filter, setFilter] = React.useState('');
+  const [adding, setAdding] = React.useState(false);
+  const wanted = canonicalName(filter.trim());
+  const shown = packages.filter(item =>
+    canonicalName(item.name).includes(wanted)
+  );
+  const addLabel = trans.__('Add a package by name');
+  return (
+    <>
+      <div className="jp-PackagesPanel-toolbar">
+        <input
+          type="search"
+          className="jp-PackagesPanel-field jp-PackagesPanel-filter"
+          aria-label={trans.__('Filter installed packages')}
+          placeholder={trans.__('Filter installed packages')}
+          value={filter}
+          onChange={event => setFilter(event.target.value)}
+        />
+        {venv ? (
+          <button
+            className="jp-PackagesPanel-iconButton jp-PackagesPanel-addToggle"
+            aria-label={addLabel}
+            title={addLabel}
+            aria-expanded={adding}
+            onClick={() => setAdding(!adding)}
+          >
+            <addIcon.react tag="span" elementPosition="center" />
+          </button>
+        ) : null}
+      </div>
+      {venv && adding ? (
+        <AddForm disabled={busy} trans={trans} onAdd={props.onAdd} />
+      ) : null}
+      {venv ? null : (
+        <div className="jp-PackagesPanel-notice">
+          {trans.__(
+            'Read-only: this notebook is not using a venv, so packages cannot be added, updated or removed here.'
+          )}
+        </div>
+      )}
+      {shown.length === 0 && wanted !== '' ? (
+        <div className="jp-PackagesPanel-message" role="status">
+          {trans.__('No installed package matches the filter.')}
+        </div>
+      ) : null}
+      <ul className="jp-PackagesPanel-list jp-PackagesPanel-scroll">
+        {shown.map(item => (
+          <PackageRow
+            key={item.name}
+            item={item}
+            editable={venv}
+            disabled={busy}
+            trans={trans}
+            onUpdate={() => props.onUpdate(item)}
+            onVersion={() => props.onVersion(item)}
+            onRemove={() => props.onRemove(item)}
+          />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/**
+ * One package with its version, and its actions while hovered or focused.
  */
 function PackageRow(props: {
   item: IPackage;
+  editable: boolean;
   disabled: boolean;
   trans: TranslationBundle;
   onUpdate: () => void;
   onVersion: () => void;
   onRemove: () => void;
 }): JSX.Element {
-  const { item, disabled, trans } = props;
+  const { item, editable, disabled, trans } = props;
   let kept: string | null = null;
   if (item.essential) {
     kept = trans.__('Needed by the notebook');
@@ -193,37 +241,67 @@ function PackageRow(props: {
   }
   return (
     <li className="jp-PackagesPanel-row">
-      <span className="jp-PackagesPanel-name">{item.name}</span>
-      <span className="jp-PackagesPanel-version">{item.version}</span>
-      {parseSpec(item.name, '').ok ? (
-        <>
-          <button
-            className="jp-mod-styled jp-PackagesPanel-update"
+      <div className="jp-PackagesPanel-about">
+        <span className="jp-PackagesPanel-name" title={item.name}>
+          {item.name}
+        </span>
+        {kept !== null ? (
+          <span className="jp-PackagesPanel-kept">{kept}</span>
+        ) : null}
+      </div>
+      <span className="jp-PackagesPanel-version" title={item.version}>
+        {item.version}
+      </span>
+      {editable && parseSpec(item.name, '').ok ? (
+        <div className="jp-PackagesPanel-actions">
+          <RowAction
+            className="jp-PackagesPanel-update"
+            icon={downloadIcon}
+            label={trans.__('Update %1 to the newest version', item.name)}
             disabled={disabled}
             onClick={props.onUpdate}
-          >
-            {trans.__('Update')}
-          </button>
-          <button
-            className="jp-mod-styled jp-PackagesPanel-pickVersion"
+          />
+          <RowAction
+            className="jp-PackagesPanel-pickVersion"
+            icon={editIcon}
+            label={trans.__('Change the version of %1', item.name)}
             disabled={disabled}
             onClick={props.onVersion}
-          >
-            {trans.__('Version…')}
-          </button>
-          <button
-            className="jp-mod-styled jp-PackagesPanel-remove"
+          />
+          <RowAction
+            className="jp-PackagesPanel-remove"
+            icon={deleteIcon}
+            label={trans.__('Remove %1', item.name)}
             disabled={disabled || kept !== null}
             onClick={props.onRemove}
-          >
-            {trans.__('Remove')}
-          </button>
-          {kept !== null ? (
-            <span className="jp-PackagesPanel-kept">{kept}</span>
-          ) : null}
-        </>
+          />
+        </div>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * An icon button of a row.
+ */
+function RowAction(props: {
+  className: string;
+  icon: LabIcon;
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}): JSX.Element {
+  const { className, icon: Icon, label, disabled, onClick } = props;
+  return (
+    <button
+      className={`jp-PackagesPanel-iconButton ${className}`}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon.react tag="span" elementPosition="center" />
+    </button>
   );
 }
 
@@ -259,7 +337,8 @@ function AddForm(props: {
   return (
     <form className="jp-PackagesPanel-add" onSubmit={submit}>
       <input
-        className="jp-mod-styled jp-PackagesPanel-addName"
+        className="jp-PackagesPanel-field jp-PackagesPanel-addName"
+        autoFocus
         aria-label={trans.__('Package name')}
         placeholder={trans.__('Package name')}
         value={name}
@@ -270,7 +349,7 @@ function AddForm(props: {
         }}
       />
       <input
-        className="jp-mod-styled jp-PackagesPanel-addVersion"
+        className="jp-PackagesPanel-field jp-PackagesPanel-addVersion"
         aria-label={trans.__('Version (optional)')}
         placeholder={trans.__('Version (optional)')}
         value={version}
@@ -282,7 +361,7 @@ function AddForm(props: {
       />
       <button
         type="submit"
-        className="jp-mod-styled jp-mod-accept jp-PackagesPanel-addButton"
+        className="jp-PackagesPanel-button jp-mod-primary jp-PackagesPanel-addButton"
         disabled={disabled}
       >
         {trans.__('Add')}
