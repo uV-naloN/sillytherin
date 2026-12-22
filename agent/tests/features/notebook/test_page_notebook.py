@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from pydantic import ValidationError
 
 from sillytherin_agent.api.page_bridge import PageBridge
 from sillytherin_agent.features.notebook.service.page_notebook import (
@@ -320,3 +321,35 @@ def test_failed_page_call_means_not_owned():
         WorkspaceError(ErrorCode.NOT_FOUND, "JupyterLab is not connected.")
     )
     assert owned is False
+
+
+# ---- Transport · unit
+
+
+def quick_bridge(outbox: FakeOutbox) -> PageBridge:
+    return PageBridge(outbox, timeout_seconds=0.01, run_timeout_seconds=5)
+
+
+@pytest.mark.parametrize("op", ["focused_file", "focused_file_text"])
+def test_file_requests_are_sent_to_the_page(op):
+    outbox = FakeOutbox()
+    with pytest.raises(WorkspaceError):  # nobody answers here
+        run(quick_bridge(outbox).call(op, {}))
+    assert [request.op for request in outbox.sent] == [op]
+
+
+@pytest.mark.parametrize("op", ["focused_file", "focused_file_text"])
+def test_file_requests_keep_the_short_limit(op):
+    async def scenario():
+        async with asyncio.timeout(1):
+            await quick_bridge(FakeOutbox()).call(op, {})
+
+    with pytest.raises(WorkspaceError, match="did not answer in time"):
+        run(scenario())
+
+
+def test_an_unknown_request_is_never_sent():
+    outbox = FakeOutbox()
+    with pytest.raises(ValidationError):
+        run(quick_bridge(outbox).call("delete_file", {}))
+    assert outbox.sent == []

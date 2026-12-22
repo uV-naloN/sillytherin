@@ -35,6 +35,7 @@ from sillytherin_agent.features.llm_provider.service import LlmProviderService
 from sillytherin_agent.features.projects.service import session_project
 from sillytherin_agent.features.provider_keys.repository import SqlProviderKeys
 from sillytherin_agent.features.provider_keys.service import ProviderKeyService
+from sillytherin_agent.features.workspace.service import WorkspaceFiles
 from sillytherin_agent.shared.clock import utc_now
 from tests.conftest import (
     FAKE_OPENAI_KEY,
@@ -101,6 +102,7 @@ def services(tmp_path, fake_kernels) -> SimpleNamespace:
         looked=actions.looked,
         openrouter_key=partial(actions.provider_keys.key_for, "openrouter"),
         search=actions.search,
+        workspace=WorkspaceFiles(root, lab_dir=tmp_path / "lab"),
     )
     asyncio.run(
         actions.provider_keys.save("openrouter", FAKE_OPENROUTER_KEY)
@@ -168,11 +170,13 @@ def client(container, model, tmp_path):
         yield test_client
 
 
-def open_tab(client: TestClient, chat_id: str | None = None):
-    """A socket from the app's own page; use it as a context manager."""
-    path = "/ws/chat" if chat_id is None else f"/ws/chat?chat_id={chat_id}"
+def open_tab(client: TestClient, chat_id: str | None = None, *, page: bool = False):
+    """A socket from the app's own page, or with `page` from a JupyterLab page; use it as a context manager."""
+    query = {"chat_id": chat_id, "notebook": "page" if page else None}
+    given = "&".join(f"{name}={value}" for name, value in query.items() if value)
     return client.websocket_connect(
-        path, headers={"origin": OWN_PAGE, "host": OWN_HOST}
+        f"/ws/chat?{given}" if given else "/ws/chat",
+        headers={"origin": OWN_PAGE, "host": OWN_HOST},
     )
 
 
