@@ -198,26 +198,18 @@ const panelPlugin: JupyterFrontEndPlugin<void> = {
   ) => {
     const trans = translator.load('jupyterlab');
     const panel = new DeferredPanel(async host => {
-      const [
-        { PackagesModel },
-        { PackagesPanel },
-        { PyPIModel },
-        { PyPIBrowser }
-      ] = await Promise.all([
-        import('./packagesmodel'),
-        import('./packagespanel'),
-        import('./pypimodel'),
-        import('./pypibrowser')
-      ]);
+      const [{ PackagesModel }, { PyPIModel }, { PackagesView }] =
+        await Promise.all([
+          import('./packagesmodel'),
+          import('./pypimodel'),
+          import('./packagesview')
+        ]);
       const model = new PackagesModel({
         tracker,
         events: installEvents,
         trans
       });
-      host.addWidget(new PackagesPanel(model, translator));
-      host.addWidget(new PyPIBrowser(new PyPIModel(), model, translator));
-      // The content was added to a panel that may already be on screen.
-      model.setVisible(host.isVisible);
+      host.addWidget(new PackagesView(model, new PyPIModel(), translator));
     });
     panel.addClass('jp-PackagesPanelHost');
     panel.id = 'jp-notebook-packages';

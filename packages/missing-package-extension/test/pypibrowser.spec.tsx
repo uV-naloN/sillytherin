@@ -110,10 +110,17 @@ async function drawDetails(
   const fetchSpy = jest.fn(fetchOne);
   const browser = new PyPIBrowser(new PyPIModel(pages(), fetchSpy), installer);
   browsers.push(browser);
+  browser.hide();
   Widget.attach(browser, document.body);
   await settle();
-  await click(browser.node, '.jp-PyPIBrowser-toggle');
+  await open(browser);
   return { node: browser.node, fetchOne: fetchSpy };
+}
+
+/** Show the browser, as selecting its tab does. */
+async function open(browser: PyPIBrowser): Promise<void> {
+  browser.show();
+  await settle();
 }
 
 /** Let the model and React catch up. */
@@ -129,11 +136,18 @@ function pages() {
   );
 }
 
-async function draw(fetchPage: FetchNamesPage = pages()) {
+async function draw(
+  fetchPage: FetchNamesPage = pages(),
+  show = true
+): Promise<HTMLElement> {
   const browser = new PyPIBrowser(new PyPIModel(fetchPage), idleInstaller());
   browsers.push(browser);
+  browser.hide();
   Widget.attach(browser, document.body);
   await settle();
+  if (show) {
+    await open(browser);
+  }
   return browser.node;
 }
 
@@ -170,31 +184,25 @@ afterEach(() => {
 
 describe('PyPIBrowser', () => {
   describe('#render()', () => {
-    it('should load nothing until opened', async () => {
+    it('should load nothing until shown', async () => {
       const fetchPage = pages();
-      const node = await draw(fetchPage);
+      await draw(fetchPage, false);
       expect(fetchPage).not.toHaveBeenCalled();
-      expect(node.querySelector('button')?.getAttribute('aria-expanded')).toBe(
-        'false'
-      );
     });
 
-    it('should list names when opened', async () => {
+    it('should list names when shown', async () => {
       const node = await draw();
-      await click(node, '.jp-PyPIBrowser-toggle');
       expect(names(node)).toEqual(['a', 'b']);
     });
 
     it('should say it is loading', async () => {
       const node = await draw(() => new Promise<INamesPage>(() => undefined));
-      await click(node, '.jp-PyPIBrowser-toggle');
       expect(node.textContent).toContain('Loading packages from PyPI…');
     });
 
     it('should load more at the end of the list', async () => {
       const fetchPage = pages();
       const node = await draw(fetchPage);
-      await click(node, '.jp-PyPIBrowser-toggle');
       await scroll(node, 700);
       expect(fetchPage).toHaveBeenCalledTimes(2);
       expect(names(node)).toEqual(['a', 'b', 'c']);
@@ -203,7 +211,6 @@ describe('PyPIBrowser', () => {
     it('should not load more far from the end', async () => {
       const fetchPage = pages();
       const node = await draw(fetchPage);
-      await click(node, '.jp-PyPIBrowser-toggle');
       await scroll(node, 0);
       expect(fetchPage).toHaveBeenCalledTimes(1);
     });
@@ -212,7 +219,6 @@ describe('PyPIBrowser', () => {
       const error = jest.spyOn(console, 'error').mockImplementation(() => {});
       const fetchPage = pages();
       const node = await draw(fetchPage);
-      await click(node, '.jp-PyPIBrowser-toggle');
       fetchPage.mockRejectedValueOnce(new Error('down'));
       await scroll(node, 700);
       expect(node.textContent).toContain('PyPI cannot be reached.');
@@ -225,7 +231,6 @@ describe('PyPIBrowser', () => {
       const error = jest.spyOn(console, 'error').mockImplementation(() => {});
       const fetchPage = pages();
       const node = await draw(fetchPage);
-      await click(node, '.jp-PyPIBrowser-toggle');
       fetchPage.mockRejectedValueOnce(new Error('down'));
       await scroll(node, 700);
       await click(node, '.jp-PyPIBrowser-retry');
@@ -245,7 +250,6 @@ describe('PyPIBrowser', () => {
             })
         );
       const node = await draw(fetchPage);
-      await click(node, '.jp-PyPIBrowser-toggle');
       size(node.querySelector('.jp-PyPIBrowser-scroll')!, {
         clientHeight: 500
       });
@@ -257,7 +261,6 @@ describe('PyPIBrowser', () => {
     it('should show names as text', async () => {
       const name = '<img src=x onerror=alert(1)>';
       const node = await draw(async () => ({ names: [name], next: null }));
-      await click(node, '.jp-PyPIBrowser-toggle');
       expect(names(node)).toEqual([name]);
       expect(node.querySelector('img')).toBeNull();
     });
@@ -343,7 +346,6 @@ function searchPages() {
 /** A browser over the names `a` and `b`, with the search fetcher `fetchSearch`. */
 async function drawSearch(
   fetchSearch: FetchSearchPage = searchPages(),
-  expand = true,
   searchDelay?: number,
   installer: IInstaller = idleInstaller()
 ) {
@@ -358,11 +360,10 @@ async function drawSearch(
     installer
   );
   browsers.push(browser);
+  browser.hide();
   Widget.attach(browser, document.body);
   await settle();
-  if (expand) {
-    await click(browser.node, '.jp-PyPIBrowser-toggle');
-  }
+  await open(browser);
   return { node: browser.node, fetchOne, fetchSearch: fetchSpy };
 }
 
@@ -400,10 +401,8 @@ class FakeInstalled extends VDomModel {
 }
 
 describe('SearchBox()', () => {
-  it('should show the box only when expanded', async () => {
-    const { node } = await drawSearch(undefined, false);
-    expect(node.querySelector('.jp-PyPIBrowser-search')).toBeNull();
-    await click(node, '.jp-PyPIBrowser-toggle');
+  it('should name the box', async () => {
+    const { node } = await drawSearch();
     const input = node.querySelector('.jp-PyPIBrowser-search');
     expect(input?.getAttribute('aria-label')).toBe('Search PyPI by name');
   });
@@ -479,7 +478,7 @@ describe('SearchBox()', () => {
 
   it('should not read details of rows that left', async () => {
     // The search starts before the row has stayed on screen long enough.
-    const { node, fetchOne } = await drawSearch(undefined, true, 20);
+    const { node, fetchOne } = await drawSearch(undefined, 20);
     for (const observer of FakeObserver.instances) {
       const entries = Array.from(observer.nodes)
         .filter(row => (row as HTMLElement).dataset.name === 'a')
@@ -595,9 +594,10 @@ describe('InstallCell()', () => {
     }));
     const browser = new PyPIBrowser(new PyPIModel(fetchPage), installer);
     browsers.push(browser);
+    browser.hide();
     Widget.attach(browser, document.body);
     await settle();
-    await click(browser.node, '.jp-PyPIBrowser-toggle');
+    await open(browser);
     expect(marks(browser.node)).toEqual(['Installed']);
   });
 
@@ -618,7 +618,7 @@ describe('InstallCell()', () => {
     }));
     const installer = new FakeInstaller();
     installer.install = { ...installer.install, installed: new Set(['a']) };
-    const { node } = await drawSearch(fetchSearch, true, undefined, installer);
+    const { node } = await drawSearch(fetchSearch, undefined, installer);
     await search(node, 'pan');
     expect(marks(node)).toEqual(['Installed', 'Install']);
   });
@@ -629,7 +629,7 @@ describe('InstallCell()', () => {
       next: null
     }));
     const installer = new FakeInstaller();
-    const { node } = await drawSearch(fetchSearch, true, undefined, installer);
+    const { node } = await drawSearch(fetchSearch, undefined, installer);
     await search(node, 'pan');
     await click(node, 'li[data-name="b"] button.jp-PyPIBrowser-install');
     expect(installer.add).toHaveBeenCalledWith({ name: 'b', version: '' });
@@ -643,9 +643,10 @@ describe('InstallCell()', () => {
     }));
     const browser = new PyPIBrowser(new PyPIModel(fetchPage), installer);
     browsers.push(browser);
+    browser.hide();
     Widget.attach(browser, document.body);
     await settle();
-    await click(browser.node, '.jp-PyPIBrowser-toggle');
+    await open(browser);
     expect(
       installButton(browser.node, 'Pandas_Extra')?.getAttribute('aria-label')
     ).toBe('Install Pandas_Extra');
@@ -716,9 +717,10 @@ describe('InstallCell()', () => {
     const fetchPage = jest.fn(async () => ({ names: [long], next: null }));
     const browser = new PyPIBrowser(new PyPIModel(fetchPage), installer);
     browsers.push(browser);
+    browser.hide();
     Widget.attach(browser, document.body);
     await settle();
-    await click(browser.node, '.jp-PyPIBrowser-toggle');
+    await open(browser);
     const button = installButton(browser.node, long);
     expect(button?.disabled).toBe(true);
     button?.click();

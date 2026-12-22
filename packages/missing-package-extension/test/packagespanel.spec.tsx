@@ -116,18 +116,7 @@ describe('PackagesPanel', () => {
 
     it('should not offer to change packages without a venv', async () => {
       const { node } = await draw(ready(false));
-      const buttons = Array.from(node.querySelectorAll('button'));
-      expect(buttons.map(button => button.textContent)).toEqual([
-        'Add',
-        'Update',
-        'Version…',
-        'Remove',
-        'Update',
-        'Version…',
-        'Remove',
-        'Refresh'
-      ]);
-      expect(buttons[0].disabled).toBe(true);
+      expect(node.querySelectorAll('button')).toHaveLength(0);
     });
 
     it('should draw a name with HTML as text', async () => {
@@ -138,8 +127,48 @@ describe('PackagesPanel', () => {
     });
 
     function inputs(node: HTMLElement): HTMLInputElement[] {
-      return Array.from(node.querySelectorAll('input'));
+      return Array.from(node.querySelectorAll('form input'));
     }
+
+    function addButton(node: HTMLElement): HTMLButtonElement | null {
+      return node.querySelector('.jp-PackagesPanel-addButton');
+    }
+
+    /** Draw a venv list with its add form open. */
+    async function drawForm() {
+      const drawn = await draw(ready(true));
+      drawn.node
+        .querySelector<HTMLButtonElement>('.jp-PackagesPanel-addToggle')
+        ?.click();
+      await framePromise();
+      return drawn;
+    }
+
+    it('should show the add form only when asked', async () => {
+      const { node } = await draw(ready(true));
+      expect(node.querySelector('form')).toBeNull();
+      const drawn = await drawForm();
+      expect(drawn.node.querySelector('form')).not.toBeNull();
+    });
+
+    it('should filter by name the way PyPI matches names', async () => {
+      const { node } = await draw(
+        ready(true, [...TWO, { name: 'Scikit_Learn', version: '1' }])
+      );
+      const filter = node.querySelector<HTMLInputElement>(
+        '.jp-PackagesPanel-filter'
+      )!;
+      await type(filter, ' scikit-l');
+      expect(rows(node)).toHaveLength(1);
+      expect(rows(node)[0]).toContain('Scikit_Learn');
+      await type(filter, 'zzz');
+      expect(rows(node)).toHaveLength(0);
+      expect(node.querySelector('[role="status"]')?.textContent).toBe(
+        'No installed package matches the filter.'
+      );
+      await type(filter, '');
+      expect(rows(node)).toHaveLength(3);
+    });
 
     /** Type into a field the way React sees it. */
     async function type(input: HTMLInputElement, value: string) {
@@ -162,7 +191,7 @@ describe('PackagesPanel', () => {
     }
 
     it('should add the typed package and version', async () => {
-      const { model, node } = await draw(ready(true));
+      const { model, node } = await drawForm();
       const [name, version] = inputs(node);
       await type(name, 'pandas');
       await type(version, '2.2.3');
@@ -174,7 +203,7 @@ describe('PackagesPanel', () => {
     });
 
     it('should clear the fields after submitting', async () => {
-      const { node } = await draw(ready(true));
+      const { node } = await drawForm();
       const [name, version] = inputs(node);
       await type(name, 'pandas');
       await type(version, '2.2.3');
@@ -183,7 +212,7 @@ describe('PackagesPanel', () => {
     });
 
     it('should say what is not valid', async () => {
-      const { model, node } = await draw(ready(true));
+      const { model, node } = await drawForm();
       await type(inputs(node)[0], '-r');
       await submit(node);
       expect(node.querySelector('[role="alert"]')?.textContent).toContain(
@@ -192,23 +221,23 @@ describe('PackagesPanel', () => {
       expect(model.add).not.toHaveBeenCalled();
     });
 
-    it('should disable the form without a venv', async () => {
+    it('should not offer the form without a venv', async () => {
       const { node } = await draw(ready(false));
-      expect(inputs(node).map(input => input.disabled)).toEqual([true, true]);
-      expect(node.querySelector('button')?.disabled).toBe(true);
+      expect(node.querySelector('.jp-PackagesPanel-addToggle')).toBeNull();
+      expect(node.querySelector('form')).toBeNull();
     });
 
     it('should disable Add while adding', async () => {
-      const { model, node } = await draw(ready(true));
+      const { model, node } = await drawForm();
       model.busy = true;
       model.stateChanged.emit();
       for (let i = 0; i < 10; i++) {
         await framePromise();
-        if (node.querySelector('button')?.disabled) {
+        if (addButton(node)?.disabled) {
           break;
         }
       }
-      expect(node.querySelector('button')?.disabled).toBe(true);
+      expect(addButton(node)?.disabled).toBe(true);
     });
 
     const MIXED = [
@@ -300,12 +329,19 @@ describe('PackagesPanel', () => {
       expect(rowButtons(node, 0)).toHaveLength(0);
     });
 
-    it('should disable the buttons without a venv', async () => {
+    it('should offer no row buttons without a venv', async () => {
       const { node } = await draw(ready(false, MIXED));
-      expect(rowButtons(node, 0).map(button => button.disabled)).toEqual([
-        true,
-        true,
-        true
+      expect(rowButtons(node, 0)).toHaveLength(0);
+    });
+
+    it('should name the package on each row button', async () => {
+      const { node } = await draw(ready(true, MIXED));
+      expect(
+        rowButtons(node, 0).map(button => button.getAttribute('aria-label'))
+      ).toEqual([
+        'Update numpy to the newest version',
+        'Change the version of numpy',
+        'Remove numpy'
       ]);
     });
 
@@ -360,9 +396,8 @@ describe('PackagesPanel', () => {
       expect(rows(node)[2]).toContain('Needed to install packages');
     });
 
-    it('should disable Remove without a venv', async () => {
+    it('should say what is needed without a venv too', async () => {
       const { node } = await draw(ready(false, KEPT));
-      expect(removeButton(node, 0).disabled).toBe(true);
       expect(rows(node)[1]).toContain('Needed by the notebook');
       expect(rows(node)[2]).toContain('Needed to install packages');
     });

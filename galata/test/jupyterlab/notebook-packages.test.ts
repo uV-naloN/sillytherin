@@ -15,16 +15,19 @@ test.describe('Packages panel', () => {
     const panel = page.locator(PANEL);
     await expect(panel.getByText('ipykernel', { exact: true })).toBeVisible();
     expect(
-      await panel.locator('.jp-PackagesPanel-header').screenshot()
+      await panel.locator('.jp-PackagesHeader-top').screenshot()
     ).toMatchSnapshot('notebook-packages-header.png');
   });
 
   test('should offer to add a package', async ({ page }) => {
     await page.sidebar.openTab('jp-notebook-packages');
     const panel = page.locator(PANEL);
+    await panel.getByRole('button', { name: 'Add a package by name' }).click();
     await expect(panel.getByLabel('Package name')).toBeVisible();
     await expect(panel.getByLabel('Version (optional)')).toBeVisible();
-    await expect(panel.getByRole('button', { name: 'Add' })).toBeVisible();
+    await expect(
+      panel.getByRole('button', { name: 'Add', exact: true })
+    ).toBeVisible();
   });
 
   test('should say when no notebook is open', async ({ page }) => {
@@ -42,8 +45,13 @@ test.describe('Packages panel', () => {
     const row = page.locator(`${PANEL} li`).filter({
       has: page.getByText('ipykernel', { exact: true })
     });
-    await expect(row.getByRole('button', { name: 'Update' })).toBeVisible();
-    await expect(row.getByRole('button', { name: 'Version…' })).toBeVisible();
+    await row.hover();
+    await expect(
+      row.getByRole('button', { name: 'Update ipykernel' })
+    ).toBeVisible();
+    await expect(
+      row.getByRole('button', { name: 'Change the version of ipykernel' })
+    ).toBeVisible();
   });
 
   test('should not offer to remove an essential package', async ({ page }) => {

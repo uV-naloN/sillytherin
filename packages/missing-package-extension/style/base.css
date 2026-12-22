@@ -6,161 +6,203 @@
 .jp-PackagesPanelHost {
   display: flex;
   flex-direction: column;
+  min-width: 200px;
+  color: var(--jp-ui-font-color1);
+  background: var(--jp-layout-color1);
+  font-size: var(--jp-ui-font-size1);
 }
 
-.jp-PackagesPanelHost > .jp-PackagesPanel {
-  flex: 1 1 0;
-  min-height: 0;
-}
-
-.jp-PackagesPanelHost > .jp-PyPIBrowser {
+.jp-PackagesView {
   display: flex;
-  flex: 0 0 auto;
+  flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
 }
 
-.jp-PackagesPanelHost > .jp-PyPIBrowser.jp-mod-expanded {
+.jp-PackagesPanel,
+.jp-PyPIBrowser {
+  display: flex;
   flex: 1 1 0;
-}
-
-.jp-PyPIBrowser-toggle {
-  align-self: flex-start;
-  margin: 8px 12px;
-}
-
-.jp-PyPIBrowser-search {
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  margin: 0 12px 8px;
-  width: calc(100% - 24px);
-}
-
-.jp-PyPIBrowser-scroll {
-  flex: 1 1 0;
+  flex-direction: column;
   min-height: 0;
-  overflow: auto;
 }
 
-.jp-PyPIBrowser-name {
+/* Header */
+
+.jp-PackagesHeader {
+  flex: 0 0 auto;
+  border-bottom: var(--jp-border-width) solid var(--jp-border-color1);
+}
+
+.jp-PackagesHeader-top {
   display: flex;
   gap: 8px;
-  overflow: hidden;
-  padding: 2px 12px;
-  white-space: nowrap;
+  align-items: center;
+  padding: 10px 8px 6px 12px;
 }
 
-.jp-PyPIBrowser-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
-.jp-PyPIBrowser-install,
-.jp-PyPIBrowser-installed {
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-
-.jp-PyPIBrowser-installed {
-  color: var(--jp-ui-font-color2);
-}
-
-.jp-PyPIBrowser-notice {
-  flex: 0 0 auto;
-  margin: 0 12px 8px;
-  color: var(--jp-ui-font-color2);
-}
-
-.jp-PyPIBrowser-spinner {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 4px;
-  border: 2px solid var(--jp-ui-font-color2);
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: jp-PyPIBrowser-spin 1s linear infinite;
-}
-
-@keyframes jp-PyPIBrowser-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .jp-PyPIBrowser-spinner {
-    animation: none;
-  }
-}
-
-.jp-PyPIBrowser-version,
-.jp-PyPIBrowser-unavailable {
-  flex: 0 0 auto;
-  color: var(--jp-ui-font-color2);
-}
-
-.jp-PyPIBrowser-description {
+.jp-PackagesHeader-titles {
   flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
-  color: var(--jp-ui-font-color2);
-  text-overflow: ellipsis;
 }
 
-.jp-PackagesPanel {
-  display: flex;
-  flex-direction: column;
-  min-width: 200px;
-  overflow: auto;
-}
-
-.jp-PackagesPanel-header {
-  padding: 8px 12px;
+.jp-PackagesHeader-title {
   font-weight: 600;
 }
 
-.jp-PackagesPanel-notice {
-  padding: 4px 12px 8px;
-  color: var(--jp-ui-font-color2);
-}
-
-.jp-PackagesPanel-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 4px;
-  padding: 2px 12px;
-}
-
-/* A full-width break, so the buttons always start their own line. */
-.jp-PackagesPanel-row::after {
-  content: '';
-  flex-basis: 100%;
-  order: 1;
-}
-
-.jp-PackagesPanel-row > button.jp-mod-styled {
-  order: 2;
-  padding: 0 4px;
-}
-
-.jp-PackagesPanel-kept {
-  order: 2;
-  flex-basis: 100%;
+.jp-PackagesHeader-notebook {
+  overflow: hidden;
   color: var(--jp-ui-font-color2);
   font-size: var(--jp-ui-font-size0);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.jp-PackagesPanel-version {
+.jp-PackagesHeader-refresh[aria-busy='true'] svg {
+  animation: jp-PackagesPanel-spin 1s linear infinite;
+}
+
+.jp-PackagesHeader-tabs {
+  display: flex;
+  gap: 16px;
+  padding: 0 12px;
+}
+
+.jp-PackagesHeader-tab {
+  padding: 6px 0;
+  border: none;
+  border-bottom: 2px solid transparent;
   color: var(--jp-ui-font-color2);
+  background: none;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jp-PackagesHeader-tab:hover {
+  color: var(--jp-ui-font-color1);
+}
+
+.jp-PackagesHeader-tab[aria-selected='true'] {
+  border-bottom-color: var(--jp-brand-color1);
+  color: var(--jp-ui-font-color0);
+  font-weight: 600;
+}
+
+.jp-PackagesHeader-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  color: var(--jp-ui-font-color2);
+  background: var(--jp-layout-color2);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 400;
+}
+
+/* Controls shared by both lists */
+
+.jp-PackagesPanel-field {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: var(--jp-border-width) solid var(--jp-border-color0);
+  border-radius: 4px;
+  color: var(--jp-ui-font-color0);
+  background: var(--jp-layout-color0);
+  font: inherit;
+}
+
+.jp-PackagesPanel-field::placeholder {
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-PackagesPanel-button {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 10px;
+  border: var(--jp-border-width) solid var(--jp-border-color0);
+  border-radius: 4px;
+  color: var(--jp-ui-font-color1);
+  background: transparent;
+  font: inherit;
+  font-size: var(--jp-ui-font-size0);
+  cursor: pointer;
+}
+
+.jp-PackagesPanel-button:hover:enabled {
+  background: var(--jp-layout-color2);
+}
+
+.jp-PackagesPanel-button.jp-mod-primary {
+  height: 28px;
+  border-color: transparent;
+  color: var(--jp-accept-color-foreground, white);
+  background: var(--jp-accept-color-normal, var(--jp-brand-color1));
+}
+
+.jp-PackagesPanel-button.jp-mod-primary:hover:enabled {
+  background: var(--jp-accept-color-hover, var(--jp-brand-color0));
+}
+
+.jp-PackagesPanel-iconButton {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.jp-PackagesPanel-iconButton:hover:enabled,
+.jp-PackagesPanel-iconButton[aria-expanded='true'] {
+  background: var(--jp-layout-color3);
+}
+
+.jp-PackagesPanel-button:disabled,
+.jp-PackagesPanel-iconButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* The caret already shows which field has the focus. */
+.jp-PackagesPanel-field:focus {
+  outline: none;
+}
+
+/* Keyboard focus only; the pointer never draws a border. */
+.jp-PackagesHeader-tab:focus-visible,
+.jp-PackagesPanel-button:focus-visible,
+.jp-PackagesPanel-iconButton:focus-visible {
+  outline: 2px solid var(--jp-brand-color1);
+  outline-offset: -1px;
 }
 
 .jp-PackagesPanel-message {
-  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  padding: 24px 16px;
   color: var(--jp-ui-font-color2);
+  text-align: center;
+}
+
+.jp-PackagesPanel-notice,
+.jp-PyPIBrowser-notice {
+  flex: 0 0 auto;
+  margin: 0 12px 8px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--jp-warn-color1);
+  color: var(--jp-ui-font-color1);
+  background: var(--jp-layout-color2);
+  font-size: var(--jp-ui-font-size0);
 }
 
 .jp-PackagesPanel-list {
@@ -169,34 +211,201 @@
   list-style: none;
 }
 
-.jp-PackagesPanel-name {
+.jp-PackagesPanel-scroll,
+.jp-PyPIBrowser-scroll {
   flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+/* Installed */
+
+.jp-PackagesPanel-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  align-items: center;
+  padding: 8px 8px 8px 12px;
+}
+
+.jp-PackagesPanel-filter {
+  flex: 1 1 0;
 }
 
 .jp-PackagesPanel-add {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px 12px 8px;
+  gap: 6px;
+  margin: 0 12px 8px;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--jp-layout-color2);
 }
 
 .jp-PackagesPanel-addName {
-  flex: 2 1 120px;
+  flex: 1 1 100%;
 }
 
 .jp-PackagesPanel-addVersion {
-  flex: 1 1 80px;
+  flex: 1 1 0;
 }
 
 .jp-PackagesPanel-invalid {
   flex-basis: 100%;
   color: var(--jp-error-color1);
+  font-size: var(--jp-ui-font-size0);
 }
 
-.jp-PackagesPanel-refresh {
-  align-self: flex-start;
+.jp-PackagesPanel-row {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 4px 8px 4px 12px;
+}
+
+.jp-PackagesPanel-row:hover,
+.jp-PackagesPanel-row:has(:focus-visible),
+.jp-PyPIBrowser-name:hover {
+  background: var(--jp-layout-color2);
+}
+
+.jp-PackagesPanel-about {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.jp-PackagesPanel-name,
+.jp-PackagesPanel-kept {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-PackagesPanel-kept {
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-PackagesPanel-version {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Transparent rather than not displayed, so the keyboard can reach them. */
+.jp-PackagesPanel-actions {
+  position: absolute;
+  right: 8px;
+  display: flex;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.jp-PackagesPanel-row:hover > .jp-PackagesPanel-actions,
+.jp-PackagesPanel-row:has(:focus-visible) > .jp-PackagesPanel-actions {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* The actions take the version's place; a row without actions keeps it. */
+@media (hover: hover) {
+  .jp-PackagesPanel-row:hover > .jp-PackagesPanel-version:not(:last-child),
+  .jp-PackagesPanel-row:has(:focus-visible)
+    > .jp-PackagesPanel-version:not(:last-child) {
+    display: none;
+  }
+}
+
+@media (hover: none) {
+  .jp-PackagesPanel-actions {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* PyPI */
+
+.jp-PyPIBrowser-search {
+  flex: 0 0 auto;
   margin: 8px 12px;
+}
+
+.jp-PyPIBrowser-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+
+  /* Room for the description, so rows do not move when it arrives. */
+  min-height: 44px;
+  padding: 4px 12px;
+}
+
+.jp-PyPIBrowser-about {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* The full name stays readable: some names imitate popular ones. */
+.jp-PyPIBrowser-title {
+  margin-right: 6px;
+  overflow-wrap: anywhere;
+}
+
+.jp-PyPIBrowser-version,
+.jp-PyPIBrowser-description,
+.jp-PyPIBrowser-unavailable {
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-PyPIBrowser-description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-PyPIBrowser-installed {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  align-items: center;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-PyPIBrowser-spinner {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border: 2px solid var(--jp-ui-font-color2);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: jp-PackagesPanel-spin 1s linear infinite;
+}
+
+@keyframes jp-PackagesPanel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jp-PyPIBrowser-spinner,
+  .jp-PackagesHeader-refresh[aria-busy='true'] svg {
+    animation: none;
+  }
 }

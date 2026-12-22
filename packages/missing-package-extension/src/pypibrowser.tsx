@@ -3,7 +3,8 @@
 
 import type { ITranslator, TranslationBundle } from '@jupyterlab/translation';
 import { nullTranslator } from '@jupyterlab/translation';
-import { VDomRenderer } from '@jupyterlab/ui-components';
+import { checkIcon, VDomRenderer } from '@jupyterlab/ui-components';
+import type { Message } from '@lumino/messaging';
 import type { ISignal } from '@lumino/signaling';
 import * as React from 'react';
 import type { IInstallView, InstallBlock } from './packagesmodel';
@@ -29,7 +30,7 @@ export interface IInstaller {
 }
 
 /**
- * The collapsible list of all PyPI packages.
+ * The list of all PyPI packages; loads nothing until it is first shown.
  */
 export class PyPIBrowser extends VDomRenderer<PyPIModel> {
   constructor(
@@ -50,6 +51,19 @@ export class PyPIBrowser extends VDomRenderer<PyPIModel> {
     super.dispose();
   }
 
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    // A widget that is attached while visible gets no `after-show`.
+    if (this.isVisible) {
+      void this.model?.open();
+    }
+  }
+
+  protected onAfterShow(msg: Message): void {
+    super.onAfterShow(msg);
+    void this.model?.open();
+  }
+
   protected render(): JSX.Element {
     const model = this.model;
     if (!model) {
@@ -58,66 +72,45 @@ export class PyPIBrowser extends VDomRenderer<PyPIModel> {
     const trans = this._trans;
     return (
       <>
-        <button
-          className="jp-mod-styled jp-PyPIBrowser-toggle"
-          aria-expanded={this._expanded}
-          onClick={() => this._toggle()}
+        <SearchBox model={model} trans={trans} />
+        <InstallNotice
+          blocked={this._installer.install.blocked}
+          trans={trans}
+        />
+        <NameList
+          model={model}
+          installer={this._installer}
+          trans={trans}
+          onEnd={() => void model.loadMore()}
         >
-          {trans.__('Browse PyPI')}
-        </button>
-        {this._expanded ? (
-          <>
-            <SearchBox model={model} trans={trans} />
-            <InstallNotice
-              blocked={this._installer.install.blocked}
-              trans={trans}
-            />
-            <NameList
-              model={model}
-              installer={this._installer}
-              trans={trans}
-              onEnd={() => void model.loadMore()}
-            >
-              {model.empty ? (
-                <div className="jp-PackagesPanel-message" role="status">
-                  {trans.__('No packages found')}
-                </div>
-              ) : null}
-              {model.loading ? (
-                <div className="jp-PackagesPanel-message" role="status">
-                  {trans.__('Loading packages from PyPI…')}
-                </div>
-              ) : null}
-              {model.failed ? (
-                <div className="jp-PackagesPanel-message" role="alert">
-                  {trans.__('PyPI cannot be reached.')}{' '}
-                  <button
-                    className="jp-mod-styled jp-PyPIBrowser-retry"
-                    onClick={() => void model.retry()}
-                  >
-                    {trans.__('Try again')}
-                  </button>
-                </div>
-              ) : null}
-            </NameList>
-          </>
-        ) : null}
+          {model.empty ? (
+            <div className="jp-PackagesPanel-message" role="status">
+              {trans.__('No packages found')}
+            </div>
+          ) : null}
+          {model.loading ? (
+            <div className="jp-PackagesPanel-message" role="status">
+              {trans.__('Loading packages from PyPI…')}
+            </div>
+          ) : null}
+          {model.failed ? (
+            <div className="jp-PackagesPanel-message" role="alert">
+              {trans.__('PyPI cannot be reached.')}{' '}
+              <button
+                className="jp-PackagesPanel-button jp-PyPIBrowser-retry"
+                onClick={() => void model.retry()}
+              >
+                {trans.__('Try again')}
+              </button>
+            </div>
+          ) : null}
+        </NameList>
       </>
     );
   }
 
-  private _toggle(): void {
-    this._expanded = !this._expanded;
-    this.toggleClass('jp-mod-expanded', this._expanded);
-    if (this._expanded) {
-      void this.model?.open();
-    }
-    this.update();
-  }
-
   private _trans: TranslationBundle;
   private _installer: IInstaller;
-  private _expanded = false;
 }
 
 /**
@@ -134,7 +127,7 @@ export function InstallCell(props: {
   if (view.adding === canonical) {
     return (
       <button
-        className="jp-mod-styled jp-PyPIBrowser-install"
+        className="jp-PackagesPanel-button jp-PyPIBrowser-install"
         disabled
         aria-busy="true"
       >
@@ -145,13 +138,16 @@ export function InstallCell(props: {
   }
   if (view.installed.has(canonical)) {
     return (
-      <span className="jp-PyPIBrowser-installed">{trans.__('Installed')}</span>
+      <span className="jp-PyPIBrowser-installed">
+        <checkIcon.react tag="span" elementPosition="center" />
+        {trans.__('Installed')}
+      </span>
     );
   }
   const valid = parseSpec(name, '').ok;
   return (
     <button
-      className="jp-mod-styled jp-PyPIBrowser-install"
+      className="jp-PackagesPanel-button jp-PyPIBrowser-install"
       aria-label={trans.__('Install %1', name)}
       disabled={view.blocked !== null || view.busy || !valid}
       onClick={() => void installer.add({ name, version: '' })}
@@ -217,7 +213,7 @@ export function SearchBox(props: {
   return (
     <input
       type="search"
-      className="jp-PyPIBrowser-search"
+      className="jp-PackagesPanel-field jp-PyPIBrowser-search"
       aria-label={trans.__('Search PyPI by name')}
       placeholder={trans.__('Search PyPI by name')}
       maxLength={MAX_QUERY_LENGTH}
@@ -320,8 +316,10 @@ function NameList(props: {
               }
             }}
           >
-            <span className="jp-PyPIBrowser-title">{name}</span>
-            <Details state={model.details.get(name)} trans={trans} />
+            <div className="jp-PyPIBrowser-about">
+              <span className="jp-PyPIBrowser-title">{name}</span>
+              <Details state={model.details.get(name)} trans={trans} />
+            </div>
             <InstallCell name={name} installer={installer} trans={trans} />
           </li>
         ))}
@@ -341,9 +339,9 @@ function Details(props: {
   const { state, trans } = props;
   if (state === 'unavailable') {
     return (
-      <span className="jp-PyPIBrowser-unavailable">
+      <div className="jp-PyPIBrowser-unavailable">
         {trans.__('Details unavailable')}
-      </span>
+      </div>
     );
   }
   if (state === undefined || state === 'loading') {
@@ -353,7 +351,9 @@ function Details(props: {
     <>
       <span className="jp-PyPIBrowser-version">{state.version}</span>
       {state.summary === null ? null : (
-        <span className="jp-PyPIBrowser-description">{state.summary}</span>
+        <div className="jp-PyPIBrowser-description" title={state.summary}>
+          {state.summary}
+        </div>
       )}
     </>
   );
