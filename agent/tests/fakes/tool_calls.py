@@ -143,11 +143,20 @@ class FakeWorkspace:
         return WorkspaceFile(".", path, 0, 0, "")
 
     async def read_focused(
-        self, project_id, page, approve_hidden, start_line=None, end_line=None
+        self,
+        project_id,
+        page,
+        approve_hidden,
+        start_line=None,
+        end_line=None,
+        path=None,
     ):
         from sillytherin_agent.features.workspace.models import FocusedFile
 
         return FocusedFile(".", "config.yaml", 0, 0, "", False, 0)
+
+    def needs_approval(self, project_id, path):
+        return None
 
 
 class FakeSearch:

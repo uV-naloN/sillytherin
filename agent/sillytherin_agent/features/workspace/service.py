@@ -14,6 +14,8 @@ from sillytherin_agent.features.workspace.constants import (
     ITEMS_COUNT_MAX,
     LAB_ROOT_LABEL,
     LIST_MAX_ENTRIES,
+    OPEN_MATCHES_MAX,
+    OPEN_MAX_BYTES,
     PAGE_TEXT_MAX_BYTES,
     PATH_MAX_CHARS,
     PROJECT_ROOT_LABEL,
@@ -25,12 +27,14 @@ from sillytherin_agent.features.workspace.constants import (
 from sillytherin_agent.features.workspace.models import (
     FocusedFile,
     FocusedTab,
+    OpenTab,
     WorkspaceEntry,
     WorkspaceFile,
     WorkspaceListing,
     WorkspaceRoot,
 )
 from sillytherin_agent.features.workspace.rules import (
+    background_tab_error,
     bad_page_answer_error,
     check_range,
     check_relative,
@@ -40,19 +44,25 @@ from sillytherin_agent.features.workspace.rules import (
     decode_text,
     file_type,
     focused_state_error,
-    hidden_declined_error,
+    hidden_not_opened_error,
     is_hidden,
     is_inside,
+    is_sensitive,
     looks_like_text,
     matches_pattern,
     no_folder_error,
     no_page_error,
     not_found_file_error,
     not_on_disk_error,
+    not_open_error,
     not_text_error,
     outside_error,
     past_end_error,
+    preview_error,
+    read_declined_error,
+    several_open_error,
     special_error,
+    too_big_to_open_error,
     too_far_error,
     unreadable_error,
     unreadable_file_error,
@@ -62,15 +72,16 @@ from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 PageCall = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 ApproveHidden = Callable[
     [str], Awaitable[bool]
-]  # asks the user before the hidden file at this path is read
+]  # asks the user before the hidden or sensitive file at this path is read
 
 TAB_STATES = frozenset(
     {"none", "not_a_file", "notebook", "not_text", "preview", "text"}
 )
+OPEN_TAB_STATES = TAB_STATES - {"none", "not_a_file"}
 
 
 class PageFiles:
-    """The tab in front in the user's JupyterLab; `call` carries each request to the page."""
+    """The open tabs of the user's JupyterLab; `call` carries each request to the page."""
 
     def __init__(self, call: PageCall) -> None:
         self._call = call
@@ -93,10 +104,27 @@ class PageFiles:
             raise bad_page_answer_error()
         return FocusedTab(state, path, other_drive, last_file)
 
+    async def find(self, path: str, exact: bool) -> list[OpenTab]:
+        """The open tabs whose path is `path`, or ends with it unless `exact`; without content."""
+        answer = await self._call("find_open_file", {"path": path, "exact": exact})
+        tabs = answer.get("tabs")
+        if not isinstance(tabs, list) or len(tabs) > OPEN_MATCHES_MAX:
+            raise bad_page_answer_error()
+        return [_open_tab(tab) for tab in tabs]
+
     async def text(
-        self, path: str, max_bytes: int, start: int, end: int | None
+        self,
+        path: str,
+        max_bytes: int,
+        start: int,
+        end: int | None,
+        jump: bool = False,
+        open_first: bool = False,
     ) -> dict[str, Any]:
-        """The live text of `path`, or a refusal when another tab is in front by now."""
+        """The live text of `path`, or a refusal when its tab was left or closed by now.
+
+        `jump` brings the tab to the front first; `open_first` also opens the file when no editor has it.
+        """
         answer = await self._call(
             "focused_file_text",
             {
@@ -104,8 +132,14 @@ class PageFiles:
                 "max_bytes": max_bytes,
                 "start_line": start,
                 "end_line": end,
+                "jump": jump,
+                "open": open_first,
             },
         )
+        if answer.get("state") == "closed":
+            raise not_open_error()
+        if answer.get("state") == "not_text":
+            raise not_text_error(os.path.basename(path))
         if answer.get("state") == "moved":
             raise focused_state_error("moved")
         if (
@@ -122,6 +156,23 @@ class PageFiles:
         if answer["path"] != path:
             raise focused_state_error("moved")
         return answer
+
+
+def _open_tab(tab: object) -> OpenTab:
+    if not isinstance(tab, dict):
+        raise bad_page_answer_error()
+    state, path, other_drive = (
+        tab.get(key) for key in ("state", "path", "other_drive")
+    )
+    if (
+        not isinstance(state, str)
+        or state not in OPEN_TAB_STATES
+        or not isinstance(path, str)
+        or not 0 < len(path) <= PATH_MAX_CHARS
+        or not isinstance(other_drive, bool)
+    ):
+        raise bad_page_answer_error()
+    return OpenTab(state, path, other_drive)
 
 
 def _is_count(value: object) -> bool:
@@ -172,6 +223,69 @@ class WorkspaceFiles:
             raise not_on_disk_error()
         return found
 
+    async def _choose_open(
+        self, project_id: str, page: PageFiles, path: str
+    ) -> tuple[OpenTab, bool]:
+        """The one file `path` means and whether an editor has it open, or a refusal."""
+        name = check_relative(path)
+        if not name:
+            raise not_found_file_error()
+        tabs = await page.find(name, exact=path.startswith("./"))
+        matches = await asyncio.to_thread(self._matches, project_id, name, tabs)
+        if len(matches) > 1:
+            raise several_open_error(list(matches)[:OPEN_MATCHES_MAX])
+        return next(iter(matches.values()))
+
+    def _matches(
+        self, project_id: str, name: str, tabs: list[OpenTab]
+    ) -> dict[str, tuple[OpenTab, bool]]:
+        """The tabs inside the folder, plus the closed file at exactly `name`; refused when there are none."""
+        matches = {}
+        outside = False
+        for tab in tabs:
+            try:
+                if tab.other_drive:
+                    raise outside_error()
+                relative = self._resolve(project_id, tab.path).relative
+            except WorkspaceError:
+                outside = True
+            else:
+                matches[relative] = (tab, tab.state != "preview")
+        try:
+            closed = self._resolve(project_id, name)
+        except WorkspaceError:
+            outside = True
+        else:
+            if name not in matches and os.path.isfile(closed.target_real):
+                matches[name] = (OpenTab("text", name, False), False)
+        if not matches:
+            raise outside_error() if outside else not_found_file_error()
+        return matches
+
+    def _check_closed(self, found: "_ResolvedPath") -> None:
+        """Refuse a file that should not be opened in a tab; reads only its first bytes."""
+        if found.relative.lower().endswith(".ipynb"):
+            raise background_tab_error()
+        if is_hidden(found.relative):
+            raise hidden_not_opened_error()
+        try:
+            with open(found.target_real, "rb") as opened:
+                head = opened.read(TEXT_SNIFF_BYTES)
+                size = os.fstat(opened.fileno()).st_size
+        except PermissionError as error:
+            raise unreadable_file_error() from error
+        except OSError as error:
+            raise not_found_file_error() from error
+        if not looks_like_text(head):
+            raise not_text_error(os.path.basename(found.relative))
+        if size > OPEN_MAX_BYTES:
+            raise too_big_to_open_error()
+
+    def needs_approval(self, project_id: str, path: str) -> str | None:
+        """Why to ask the user before reading, "hidden" or "sensitive"; None for a folder, a missing or an ordinary file."""
+        found = self._resolve(project_id, path)
+        return _read_risk(found) if os.path.isfile(found.target_real) else None
+
     def _nameable(self, project_id: str, last_file: str) -> str:
         """The last file's path, or "" when it may not be named or is gone."""
         if not last_file:
@@ -181,6 +295,20 @@ class WorkspaceFiles:
         except WorkspaceError:
             return ""
 
+    async def _in_front(self, project_id: str, page: PageFiles) -> FocusedTab:
+        """The file tab in front, or why there is none to read."""
+        tab = await page.focused()
+        if tab.state == "not_a_file":
+            last_file = await asyncio.to_thread(
+                self._nameable, project_id, tab.last_file
+            )
+            raise focused_state_error(tab.state, last_file)
+        if tab.state in ("none", "notebook"):
+            raise focused_state_error(tab.state)
+        if tab.other_drive:
+            raise outside_error()
+        return tab
+
     async def read_focused(
         self,
         project_id: str,
@@ -188,32 +316,41 @@ class WorkspaceFiles:
         approve_hidden: ApproveHidden,
         start_line: int | None = None,
         end_line: int | None = None,
+        path: str | None = None,
     ) -> FocusedFile:
-        """The live text of the file in front; its path is checked before the text is requested."""
+        """The live text of the file in front, or of `path` after a jump; checked before the text is requested."""
         start, end = check_range(start_line, end_line)
         ranged = start_line is not None or end_line is not None
         if page is None:
             raise no_page_error()
-        tab = await page.focused()
-        if tab.state == "not_a_file":
-            last_file = await asyncio.to_thread(
-                self._nameable, project_id, tab.last_file
-            )
-            raise focused_state_error(tab.state, last_file)
-        if tab.state not in ("text", "not_text"):
-            raise focused_state_error(tab.state)
-        if tab.other_drive:
-            raise outside_error()
+        if path is None:
+            tab: FocusedTab | OpenTab = await self._in_front(project_id, page)
+            in_editor = True
+        else:
+            if self._lab_dir is None:
+                raise no_folder_error()
+            tab, in_editor = await self._choose_open(project_id, page, path)
+            if tab.state == "notebook":
+                raise background_tab_error()
         found = await asyncio.to_thread(self._locate, project_id, tab.path)
         if tab.state == "not_text":
             raise not_text_error(os.path.basename(found.relative))
-        real = os.path.relpath(found.target_real, found.root_real)
-        if (is_hidden(found.relative) or is_hidden(real)) and not await approve_hidden(
-            found.relative
-        ):
-            raise hidden_declined_error()
+        if path is None and tab.state == "preview":
+            raise preview_error(found.relative)
+        if not in_editor:
+            await asyncio.to_thread(self._check_closed, found)
+        risk = _read_risk(found)
+        if risk and not await approve_hidden(found.relative):
+            raise read_declined_error(risk)
         limit = min(self._read_max_bytes, PAGE_TEXT_MAX_BYTES)
-        answer = await page.text(tab.path, limit, start, end)
+        answer = await page.text(
+            tab.path,
+            limit,
+            start,
+            end,
+            jump=path is not None,
+            open_first=not in_editor,
+        )
         file_lines = answer["file_lines"]
         if ranged and start > file_lines:
             raise past_end_error(start, file_lines)
@@ -344,6 +481,14 @@ class _ResolvedPath:
     relative: str  # the normalised path, "" for the top
     root_real: str
     target_real: str  # after following shortcuts; inside root_real
+
+
+def _read_risk(found: _ResolvedPath) -> str | None:
+    """Why the user must agree first, judged by the path and by the file behind a shortcut."""
+    paths = (found.relative, os.path.relpath(found.target_real, found.root_real))
+    if any(map(is_hidden, paths)):
+        return "hidden"
+    return "sensitive" if any(map(is_sensitive, paths)) else None
 
 
 @dataclass(frozen=True)

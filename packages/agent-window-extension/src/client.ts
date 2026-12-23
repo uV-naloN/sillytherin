@@ -14,7 +14,13 @@ export interface IServerEvent {
   output?: string;
   kind?: string;
   markdown?: string;
-  op?: 'read' | 'run' | 'edit' | 'focused_file' | 'focused_file_text';
+  op?:
+    | 'read'
+    | 'run'
+    | 'edit'
+    | 'focused_file'
+    | 'focused_file_text'
+    | 'find_open_file';
   args?: Record<string, unknown>;
   running_reply?: boolean;
   request_id?: string;

@@ -9,6 +9,7 @@ import { type FileBridge, isFileRequest } from './filebridge';
 import type { INotebookAnswer, NotebookBridge } from './notebookbridge';
 import { replay, setShown } from './motion';
 import { ModelPicker } from './modelpicker';
+import { WorkingFileRow } from './workingfile';
 import { HistorySheet, SettingsSheet } from './panels';
 import { gauge, GAUGE_LENGTH, icon, mark as logo } from './svgicons';
 import type {
@@ -297,7 +298,19 @@ export class AgentWindow {
       theme: this._theme,
       onClose: () => this._openSettings(false)
     });
-    node.append(header, this._messages, composer, this._history.node);
+    const workingFile = new WorkingFileRow(this._trans, () =>
+      this._files?.goToFile()
+    );
+    if (this._files) {
+      this._files.onWorkingFile = path => workingFile.setPath(path);
+    }
+    node.append(
+      header,
+      this._messages,
+      workingFile.node,
+      composer,
+      this._history.node
+    );
 
     this.launcher.setAttribute('aria-label', this._trans.__('Open agent'));
     this.launcher.replaceChildren(logo(34, 'st-mark-launcher'));
@@ -526,6 +539,9 @@ export class AgentWindow {
         this._messages.replaceChildren();
         this._replyBox = null;
         this._replying = !!event.running_reply;
+        if (!this._replying) {
+          this._files?.endReply();
+        }
         this._chatId = event.chat_id ?? null;
         for (const m of event.messages ?? []) {
           this._addSaved(m);
@@ -540,6 +556,7 @@ export class AgentWindow {
         replay(this._messages);
         break;
       case 'reply.started':
+        this._files?.startReply();
         this._replying = true;
         // thinking can arrive before this event and has already opened the reply
         if (!this._replyBox || this._replyBox.text.textContent) {
@@ -552,6 +569,7 @@ export class AgentWindow {
         this._scroll();
         break;
       case 'reply.ended':
+        this._files?.endReply();
         if (event.text) {
           this._replyRaw = event.text;
           renderMarkdown(this._reply().text, this._replyRaw);
@@ -934,6 +952,7 @@ export class AgentWindow {
     delete this.dock.dataset.attention;
     this._replyBox = null;
     this._replying = false;
+    this._files?.endReply();
     this._showEmpty();
     this._renderSend();
   }

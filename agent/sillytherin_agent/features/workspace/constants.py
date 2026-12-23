@@ -17,5 +17,13 @@ SCAN_MAX_BYTES = 1_073_741_824  # default cap on the bytes counted before the st
 PAGE_TEXT_MAX_BYTES = (
     524_288  # most text asked from the page at once, whatever read_max_bytes says
 )
+OPEN_MATCHES_MAX = 20  # most open tabs the page reports for one name
+OPEN_MAX_BYTES = (
+    10_485_760  # a bigger closed file is not opened in a tab: it could freeze the page
+)
+# File names that may hold secrets, compared in lower case
+SENSITIVE_ENDINGS = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx")
+SENSITIVE_STARTS = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+SENSITIVE_PARTS = ("secret", "credential", "password", "token")
 PATH_MAX_CHARS = 1024
 PATTERN_MAX_CHARS = 200

@@ -150,9 +150,11 @@ class ErrorEvent(ServerEvent):
 
 
 class NotebookRequest(ServerEvent):
-    """Ask the page to read, run or correct a cell in the notebook open in JupyterLab, or for the file in front; the page answers with `notebook.result`."""
+    """Ask the page to read, run or correct a cell in the notebook open in JupyterLab, or for an open file; the page answers with `notebook.result`."""
 
     type: Literal["notebook.request"] = "notebook.request"
     request_id: str
-    op: Literal["read", "run", "edit", "focused_file", "focused_file_text"]
+    op: Literal[
+        "read", "run", "edit", "focused_file", "focused_file_text", "find_open_file"
+    ]
     args: dict[str, Any]

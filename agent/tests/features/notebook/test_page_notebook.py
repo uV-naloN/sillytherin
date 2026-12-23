@@ -330,7 +330,7 @@ def quick_bridge(outbox: FakeOutbox) -> PageBridge:
     return PageBridge(outbox, timeout_seconds=0.01, run_timeout_seconds=5)
 
 
-@pytest.mark.parametrize("op", ["focused_file", "focused_file_text"])
+@pytest.mark.parametrize("op", ["focused_file", "focused_file_text", "find_open_file"])
 def test_file_requests_are_sent_to_the_page(op):
     outbox = FakeOutbox()
     with pytest.raises(WorkspaceError):  # nobody answers here
@@ -338,7 +338,7 @@ def test_file_requests_are_sent_to_the_page(op):
     assert [request.op for request in outbox.sent] == [op]
 
 
-@pytest.mark.parametrize("op", ["focused_file", "focused_file_text"])
+@pytest.mark.parametrize("op", ["focused_file", "focused_file_text", "find_open_file"])
 def test_file_requests_keep_the_short_limit(op):
     async def scenario():
         async with asyncio.timeout(1):

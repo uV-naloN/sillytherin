@@ -9,7 +9,7 @@ import type { Widget } from '@lumino/widgets';
 import type { INotebookAnswer, INotebookRequest } from './notebookbridge';
 
 /** What the agent can ask about files: which one is in front, then its text. */
-export type FileOp = 'focused_file' | 'focused_file_text';
+export type FileOp = 'focused_file' | 'focused_file_text' | 'find_open_file';
 
 /** The tab in front. Never holds content: the agent checks the path first. */
 export interface IFocusedTab {
@@ -40,6 +40,29 @@ export interface IFocusMoved {
   state: 'moved';
 }
 
+/** An open tab that matches a name. Never holds content. */
+export interface IOpenTab {
+  state: 'notebook' | 'not_text' | 'preview' | 'text';
+  path: string;
+  /** Whether the file comes from a drive other than the default one. */
+  otherDrive: boolean;
+}
+
+/** The tabs that match a name, one per path. */
+export interface IOpenMatches {
+  tabs: IOpenTab[];
+}
+
+/** The tab was closed, or its file renamed, after the agent checked it. */
+export interface ITabClosed {
+  state: 'closed';
+}
+
+/** A picture, which is never opened for the agent. */
+export interface INotText {
+  state: 'not_text';
+}
+
 export interface ICutText {
   content: string;
   /** UTF-8 size of the text before the cut. */
@@ -50,12 +73,28 @@ export interface ICutText {
 /** Ceiling for the JSON-encoded text, so the frame stays under the server's 1 MiB. */
 export const ENCODED_MAX_BYTES = 1_000_000;
 
+/** Most tabs reported for one name. */
+export const OPEN_MATCHES_MAX = 20;
+
 /** Half of a surrogate pair on its own, which UTF-8 cannot hold. */
 const LONE_SURROGATE = /[\ud800-\udfff]/gu;
 
 /** Whether the request is about a file, and not about the open notebook. */
 export function isFileRequest(op: string): op is FileOp {
-  return op === 'focused_file' || op === 'focused_file_text';
+  return (
+    op === 'focused_file' ||
+    op === 'focused_file_text' ||
+    op === 'find_open_file'
+  );
+}
+
+/** Whether `path` is `name`, or ends with it unless `exact`. */
+export function matchesName(
+  path: string,
+  name: string,
+  exact: boolean
+): boolean {
+  return path === name || (!exact && path.endsWith(`/${name}`));
 }
 
 /** Lines `start` to `end` of `text`, both included, line endings kept. */
@@ -139,13 +178,20 @@ function factoryNameOf(context: object): string {
     : '';
 }
 
+/** Resolves when the tab is closed. */
+function closing(widget: Widget): Promise<void> {
+  return new Promise(resolve => {
+    widget.disposed.connect(() => resolve());
+  });
+}
+
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 /**
- * Tells the agent about the file the user is looking at. Only reads: it never
- * changes the document, saves it or moves the view.
+ * Tells the agent about the file the user is looking at, and brings another
+ * file to the front when asked. Never changes a document or saves it.
  */
 export class FileBridge {
   constructor(
@@ -156,7 +202,36 @@ export class FileBridge {
     this._remember(_shell.currentWidget);
     _shell.currentChanged?.connect((_, change) => {
       this._remember(change.newValue);
-    });
+      if (this._working) {
+        this._userLeft ||= change.newValue !== this._working;
+        this._reportWorking();
+      }
+    }, this);
+  }
+
+  /**
+   * Called with the path of the file the agent works in while another tab is in
+   * front, '' when there is nothing to go back to.
+   */
+  onWorkingFile: ((path: string) => void) | null = null;
+
+  /** A reply began, so the agent may move the view again. */
+  startReply(): void {
+    this._userLeft = false;
+    this._workIn(null);
+  }
+
+  /** The reply ended, so there is no working file any more. */
+  endReply(): void {
+    this._userLeft = false;
+    this._workIn(null);
+  }
+
+  /** Bring the file the agent works in to the front, keyboard included. */
+  goToFile(): void {
+    if (this._working) {
+      this._shell.activateById(this._working.id);
+    }
   }
 
   /** Run one request; never throws: a refusal is an answer with `ok: false`. */
@@ -167,6 +242,8 @@ export class FileBridge {
           return { ok: true, result: { ...(await this._focused()) } };
         case 'focused_file_text':
           return await this._text(request.args);
+        case 'find_open_file':
+          return this._find(request.args);
         default:
           return { ok: false, error: 'Unknown request.' };
       }
@@ -202,35 +279,55 @@ export class FileBridge {
     };
   }
 
+  private _find(args: Record<string, unknown>): INotebookAnswer {
+    const { path: name, exact } = args;
+    if (typeof name !== 'string' || !name || typeof exact !== 'boolean') {
+      return { ok: false, error: 'The request for the file is not valid.' };
+    }
+    const { contents } = this._documents.services;
+    const found = new Map<string, IOpenTab>();
+    for (const widget of this._tabs()) {
+      const context = this._documents.contextForWidget(widget);
+      if (
+        !context ||
+        !matchesName(contents.localPath(context.path), name, exact)
+      ) {
+        continue;
+      }
+      const { path } = context;
+      const state = this._stateOf(widget, context);
+      if (found.has(path) ? state === 'text' : found.size < OPEN_MATCHES_MAX) {
+        found.set(path, { state, path, otherDrive: this._isOtherDrive(path) });
+      }
+    }
+    const matches: IOpenMatches = { tabs: [...found.values()] };
+    return { ok: true, result: { ...matches } };
+  }
+
   private async _text(args: Record<string, unknown>): Promise<INotebookAnswer> {
     const {
       path,
       max_bytes: maxBytes,
       start_line: start,
-      end_line: end
+      end_line: end,
+      jump = false,
+      open = false
     } = args;
     if (
       typeof path !== 'string' ||
       !isPositiveInteger(maxBytes) ||
       !isPositiveInteger(start) ||
-      !(end === null || isPositiveInteger(end))
+      !(end === null || isPositiveInteger(end)) ||
+      typeof jump !== 'boolean' ||
+      typeof open !== 'boolean'
     ) {
       return { ok: false, error: 'The request for the file is not valid.' };
     }
-    const moved: IFocusMoved = { state: 'moved' };
-    const widget = this._shell.currentWidget;
-    const context = widget && this._documents.contextForWidget(widget);
-    if (!widget || !context || context.path !== path) {
-      return { ok: true, result: { ...moved } };
-    }
-    await context.ready;
-    // The user can switch tabs, or rename the file, while it loads.
-    if (
-      this._shell.currentWidget !== widget ||
-      context.path !== path ||
-      this._stateOf(widget, context) !== 'text'
-    ) {
-      return { ok: true, result: { ...moved } };
+    const context = jump
+      ? await this._jumpTo(path, open)
+      : await this._inFront(path);
+    if ('state' in context) {
+      return { ok: true, result: { ...context } };
     }
     const text = context.model.toString();
     const cut = cutText(takeLines(text, start, end), maxBytes);
@@ -246,22 +343,176 @@ export class FileBridge {
     return { ok: true, result: { ...answer } };
   }
 
+  /** The loaded document of the tab in front, when it still is `path`. */
+  private async _inFront(
+    path: string
+  ): Promise<DocumentRegistry.Context | IFocusMoved> {
+    const widget = this._shell.currentWidget;
+    const context = widget && this._documents.contextForWidget(widget);
+    if (!widget || !context || context.path !== path) {
+      return { state: 'moved' };
+    }
+    await context.ready;
+    // The user can switch tabs, or rename the file, while it loads.
+    if (
+      this._shell.currentWidget !== widget ||
+      context.path !== path ||
+      this._stateOf(widget, context) !== 'text'
+    ) {
+      return { state: 'moved' };
+    }
+    return context;
+  }
+
+  /**
+   * The loaded document of `path`, with its editor in front unless the user
+   * left the agent's file during this reply.
+   */
+  private async _jumpTo(
+    path: string,
+    open: boolean
+  ): Promise<DocumentRegistry.Context | ITabClosed | INotText> {
+    let widget = this._editorOf(path);
+    const opened = !widget;
+    if (!widget) {
+      if (!open) {
+        return { state: 'closed' };
+      }
+      if (this._isPicture(path)) {
+        return { state: 'not_text' };
+      }
+      // Opened behind, so a file that cannot load never moves the view.
+      widget =
+        this._documents.open(path, 'Editor', undefined, { activate: false }) ??
+        null;
+    }
+    const context = widget && this._documents.contextForWidget(widget);
+    if (!widget || !context) {
+      throw new Error('there is no text editor for this file.');
+    }
+    // A tab whose file cannot be loaded closes itself and is never ready.
+    await Promise.race([context.ready, closing(widget)]);
+    if (
+      !this._tabs().includes(widget) ||
+      context.path !== path ||
+      this._stateOf(widget, context) !== 'text'
+    ) {
+      if (opened && widget.isDisposed) {
+        throw new Error('the file could not be loaded.');
+      }
+      return { state: 'closed' };
+    }
+    this._workIn(widget);
+    if (!this._userLeft && this._shell.currentWidget !== widget) {
+      await this._activate(widget);
+    }
+    return context;
+  }
+
+  /** The editor tab of `path`, the one in front first. */
+  private _editorOf(path: string): Widget | null {
+    const editors = this._tabs().filter(widget => {
+      const context = this._documents.contextForWidget(widget);
+      return (
+        context?.path === path && this._stateOf(widget, context) === 'text'
+      );
+    });
+    return (
+      editors.find(widget => widget === this._shell.currentWidget) ??
+      editors[0] ??
+      null
+    );
+  }
+
+  /**
+   * Bring a tab to the front, and keep the keyboard in the chat, or nowhere
+   * when it was elsewhere, so typing never lands in the file.
+   */
+  private async _activate(widget: Widget): Promise<void> {
+    const before = document.activeElement;
+    const chat =
+      before instanceof HTMLElement && before.closest('.jp-AgentWindow')
+        ? before
+        : null;
+    const giveBack = () => {
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || !widget.node.contains(focused)) {
+        return;
+      }
+      if (chat?.isConnected) {
+        chat.focus({ preventScroll: true });
+      } else {
+        focused.blur();
+      }
+    };
+    // JupyterLab focuses the tab in several steps, all before the next task.
+    widget.node.addEventListener('focusin', giveBack);
+    try {
+      this._shell.activateById(widget.id);
+      await new Promise(resolve => window.setTimeout(resolve));
+      giveBack();
+    } finally {
+      widget.node.removeEventListener('focusin', giveBack);
+    }
+    this._unfocused = this._shell.currentWidget === widget ? null : widget;
+    if (this._unfocused) {
+      // A window in the background gets no focus events, so JupyterLab still
+      // takes the previous tab for the current one until this runs again.
+      window.addEventListener(
+        'focus',
+        () => {
+          if (this._unfocused === widget && !widget.isDisposed) {
+            void this._activate(widget);
+          }
+        },
+        { once: true }
+      );
+    }
+  }
+
+  private _workIn(widget: Widget | null): void {
+    if (this._working !== widget) {
+      this._working?.disposed.disconnect(this._onWorkingClosed, this);
+      this._working = widget;
+      widget?.disposed.connect(this._onWorkingClosed, this);
+    }
+    this._reportWorking();
+  }
+
+  private _onWorkingClosed(): void {
+    this._userLeft = true;
+    this._workIn(null);
+  }
+
+  /** Offer the way back only when the user left the file. */
+  private _reportWorking(): void {
+    const working = this._working;
+    const away =
+      working && this._userLeft && this._shell.currentWidget !== working;
+    this.onWorkingFile?.(
+      away ? (this._documents.contextForWidget(working)?.path ?? '') : ''
+    );
+  }
+
   private _stateOf(
     widget: Widget,
     context: DocumentRegistry.Context
-  ): IFocusedTab['state'] {
+  ): IOpenTab['state'] {
     const { registry } = this._documents;
     const factory = registry.getModelFactory(factoryNameOf(context));
     if (factory?.contentType === 'notebook') {
       return 'notebook';
     }
-    const isPicture = registry
-      .getFileTypesForPath(context.path)
-      .some(type => type.mimeTypes.some(mime => mime.startsWith('image/')));
-    if (isPicture || factory?.fileFormat !== 'text') {
+    if (this._isPicture(context.path) || factory?.fileFormat !== 'text') {
       return 'not_text';
     }
     return this._editors.has(widget) ? 'text' : 'preview';
+  }
+
+  private _isPicture(path: string): boolean {
+    return this._documents.registry
+      .getFileTypesForPath(path)
+      .some(type => type.mimeTypes.some(mime => mime.startsWith('image/')));
   }
 
   private _isOtherDrive(path: string): boolean {
@@ -289,4 +540,10 @@ export class FileBridge {
   }
 
   private _last: Widget | null = null;
+  /** The editor the agent jumped to or read last in this reply. */
+  private _working: Widget | null = null;
+  /** The tab brought to the front while the window was in the background. */
+  private _unfocused: Widget | null = null;
+  /** Whether the user left the agent's file, which ends jumps in this reply. */
+  private _userLeft = false;
 }
