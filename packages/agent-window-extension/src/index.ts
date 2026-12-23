@@ -12,7 +12,6 @@ import { ICommandPalette, IThemeManager } from '@jupyterlab/apputils';
 import { INotebookTracker } from '@jupyterlab/notebook';
 import { ISettingRegistry } from '@jupyterlab/settingregistry';
 import { ITranslator } from '@jupyterlab/translation';
-import { ThemeButton } from './themebutton';
 import type { AgentWindow } from './window';
 
 const COMMAND = 'agent-window:toggle';
@@ -37,7 +36,13 @@ const plugin: JupyterFrontEndPlugin<void> = {
     const trans = translator.load('jupyterlab');
     if (themes) {
       // top bar, to the right of the menus, outside the agent window
-      app.shell.add(new ThemeButton(themes, trans), 'top', { rank: 1000 });
+      import('./themebutton')
+        .then(({ ThemeButton }) => {
+          app.shell.add(new ThemeButton(themes, trans), 'top', { rank: 1000 });
+        })
+        .catch(error => {
+          console.error('Failed to load the theme button.', error);
+        });
     }
 
     // The window loads once its settings are known, so it stays out of the start-up path.
