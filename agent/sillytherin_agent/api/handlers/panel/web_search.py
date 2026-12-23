@@ -2,8 +2,8 @@
 
 from pydantic import ValidationError
 
-from sillytherin_agent.api.frames import PanelAction
-from sillytherin_agent.api.sessions import OpenChat
+from sillytherin_agent.api.chats.open_chat import OpenChat
+from sillytherin_agent.api.messages.incoming import PanelAction
 from sillytherin_agent.features.web.constants import LOAD_ACTION, SET_ACTION
 from sillytherin_agent.features.web.exceptions import SearchProblem
 from sillytherin_agent.features.web.schemas import (

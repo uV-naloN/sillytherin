@@ -57,6 +57,16 @@ LAYER_OF_PACKAGE = {
     "shared": 4,
     "config": 4,
 }
+# The same rule inside api; broadcast and views don't use each other
+LAYER_IN_API = {
+    "app": 0,
+    "connection": 1,
+    "handlers": 2,
+    "chats": 3,
+    "broadcast": 4,
+    "views": 4,
+    "messages": 5,
+}
 TABLE_REGISTRATION_MODULE = "sillytherin_agent.db.schema"
 
 
@@ -179,6 +189,19 @@ def test_layers_import_only_their_own_layer_or_lower() -> None:
         and layer(target) < layer(importer)
     ]
     assert upward == []
+
+
+def test_api_folders_import_only_lower_ones() -> None:
+    wrong = []
+    for importer, target in import_edges():
+        source, imported = importer.split("."), target.split(".")
+        if source[1:2] != ["api"] or imported[1:2] != ["api"]:
+            continue
+        if len(source) < 3 or len(imported) < 3 or source[2] == imported[2]:
+            continue
+        if LAYER_IN_API[source[2]] >= LAYER_IN_API[imported[2]]:
+            wrong.append(f"{importer} -> {target}")
+    assert wrong == []
 
 
 def test_features_import_each_other_along_the_arrows_only() -> None:

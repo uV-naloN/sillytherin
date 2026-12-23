@@ -13,13 +13,14 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, LLMResul
 from sillytherin_agent.agent import stream
 from sillytherin_agent.agent.ports import ChatState
 from sillytherin_agent.agent.tool_kit import RUN_OR_SKIP
-from sillytherin_agent.api.browser_views import OpenPrompts, WebSocketPromptAdapter
-from sillytherin_agent.api.frames import AskOpened, ServerEvent
+from sillytherin_agent.api.messages.outgoing import AskOpened
+from sillytherin_agent.api.views.questions import OpenPrompts, WebSocketPromptAdapter
 from sillytherin_agent.features.chat.schemas import UserMessage
 from sillytherin_agent.features.chat.service import turn
 from sillytherin_agent.features.chat.service.session_init import HISTORY_KEY, PICKS_KEY
 from sillytherin_agent.features.chat.service.turn import TurnHooks, TurnViews
 from sillytherin_agent.features.web.tools import web_search
+from sillytherin_agent.shared.wire import ServerEvent
 from sillytherin_observability.agent_observer import NativeStageObserver
 from sillytherin_observability.answer_capture import AnswerCapture
 from sillytherin_observability.dtos.reply_trace import (

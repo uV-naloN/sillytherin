@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from sillytherin_agent.api import browser_views as web_chat
+from sillytherin_agent.api.views import questions as web_chat
 from sillytherin_agent.features.datasets.models import DatasetPlan, PlannedFile
 from sillytherin_agent.features.kaggle.models import (
     KaggleAccountStatus,

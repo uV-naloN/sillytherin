@@ -5,6 +5,8 @@ app's own page on this PC: any other website open in the browser is refused.
 """
 
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
+
+
 # The Vite dev page (`npm run dev`); accepted only when the app is started with --dev
 DEV_PAGE_ORIGINS = frozenset({"http://localhost:5173", "http://127.0.0.1:5173"})
 

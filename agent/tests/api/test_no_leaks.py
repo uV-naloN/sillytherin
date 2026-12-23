@@ -4,8 +4,8 @@ import asyncio
 import json
 
 from sillytherin_agent import config
-from sillytherin_agent.api import dispatch as chat_socket
-from sillytherin_agent.api.frames import ChatStop
+from sillytherin_agent.api.handlers import router as chat_socket
+from sillytherin_agent.features.chat.schemas import ChatStop
 from sillytherin_agent.features.web.tools import web_search
 from tests.conftest import override_config
 from tests.fakes.app import (

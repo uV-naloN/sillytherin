@@ -13,8 +13,9 @@ from sillytherin_agent import config
 from sillytherin_agent.agent import catalog as llm
 from sillytherin_agent.agent.models import ModelInfo, ProviderSpec
 from sillytherin_agent.api.app import ServerSettings, create_app
-from sillytherin_agent.api.pushes import ChatListRegistry, ChatRegistry
-from sillytherin_agent.api.sessions import ChatSessions
+from sillytherin_agent.api.broadcast.chat_list import ChatListRegistry
+from sillytherin_agent.api.broadcast.open_chats import ChatRegistry
+from sillytherin_agent.api.chats.sessions import ChatSessions
 from sillytherin_agent.bootstrap import (
     AppContainer,
     build_turn_services,

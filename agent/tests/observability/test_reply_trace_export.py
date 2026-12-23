@@ -13,10 +13,10 @@ import pytest
 from starlette.testclient import TestClient
 
 from sillytherin_agent.api.app import ServerSettings, create_app
-from sillytherin_agent.api.browser_views import SocketAnswerView
-from sillytherin_agent.api.frames import ServerEvent
-from sillytherin_agent.api.sessions import ChatSessions
+from sillytherin_agent.api.chats.sessions import ChatSessions
+from sillytherin_agent.api.views.reply import SocketAnswerView
 from sillytherin_agent.bootstrap import AppContainer
+from sillytherin_agent.shared.wire import ServerEvent
 from sillytherin_observability import langfuse
 from sillytherin_observability.answer_capture import AnswerCapture
 from sillytherin_observability.dtos.langfuse import (

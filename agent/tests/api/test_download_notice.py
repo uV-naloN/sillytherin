@@ -5,9 +5,12 @@ import asyncio
 import pytest
 from pydantic import ValidationError
 
-from sillytherin_agent.api.browser_views import SocketChatPoster
-from sillytherin_agent.api.pushes import ChatRegistry, SessionWorkspaceLink
-from sillytherin_agent.api.session_frames import DownloadNoticeEvent
+from sillytherin_agent.api.broadcast.open_chats import (
+    ChatRegistry,
+    SessionWorkspaceLink,
+)
+from sillytherin_agent.api.messages.outgoing import DownloadNoticeEvent
+from sillytherin_agent.api.views.screen import SocketChatPoster
 from sillytherin_agent.shared.ui import DownloadNotice
 from tests.fakes.chat import FakeChatState
 

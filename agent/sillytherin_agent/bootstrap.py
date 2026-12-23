@@ -21,9 +21,11 @@ from sillytherin_agent.agent.context import this_chat
 from sillytherin_agent.agent.ports import ChatState
 from sillytherin_agent.agent.tool_kit import with_safe_error_text
 from sillytherin_agent.api.app import ServerLifespan
-from sillytherin_agent.api.dispatch import PanelActions
-from sillytherin_agent.api.pushes import ChatListRegistry, ChatRegistry, PanelRegistry
-from sillytherin_agent.api.sessions import ChatSessions
+from sillytherin_agent.api.broadcast.chat_list import ChatListRegistry
+from sillytherin_agent.api.broadcast.open_chats import ChatRegistry
+from sillytherin_agent.api.broadcast.panels import PanelRegistry
+from sillytherin_agent.api.chats.sessions import ChatSessions
+from sillytherin_agent.api.handlers.panel.actions import PanelActions
 from sillytherin_agent.features.app_settings.repository import SqlAppSettings
 from sillytherin_agent.features.app_settings.service import AppSettings
 from sillytherin_agent.features.chat.service.session_init import (

@@ -1,4 +1,4 @@
-"""Messages about the chat itself: opening it, prompts, toasts, settings, the notebook panel and errors."""
+"""What the server sends about the chat itself: opening it, prompts, toasts, settings, the panel and errors."""
 
 from typing import Annotated, Any, Literal
 

@@ -13,9 +13,9 @@ from starlette.websockets import WebSocketDisconnect
 from sillytherin_agent import config
 from sillytherin_agent.agent import tool_kit as approval
 from sillytherin_agent.api.app import ServerSettings, create_app
-from sillytherin_agent.api.connection import POLICY_VIOLATION
-from sillytherin_agent.api.pushes import ChatListRegistry
-from sillytherin_agent.api.sessions import ChatSessions
+from sillytherin_agent.api.broadcast.chat_list import ChatListRegistry
+from sillytherin_agent.api.chats.sessions import ChatSessions
+from sillytherin_agent.api.connection.serve import POLICY_VIOLATION
 from sillytherin_agent.db import engine as db
 from sillytherin_agent.features.chat_history.constants import CHAT_TITLE_MAX_CHARS
 from sillytherin_agent.features.chat_history.repository import SqlSavedChats

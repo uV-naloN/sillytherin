@@ -16,7 +16,7 @@ def root(tmp_path: Path) -> Path:
 
 def test_switch_project_changes_session_and_panel(root, service_factory):
     # Demonstrates: the bottom bar switches projects
-    from sillytherin_agent.api.handlers import projects as actions
+    from sillytherin_agent.api.handlers.panel import projects as actions
 
     project_service.create_project("P", root)
     project_service.create_project("Q", root)
@@ -28,7 +28,7 @@ def test_switch_project_changes_session_and_panel(root, service_factory):
 
 
 def test_create_project_from_bar_switches_to_it(root, service_factory):
-    from sillytherin_agent.api.handlers import projects as actions
+    from sillytherin_agent.api.handlers.panel import projects as actions
 
     project_service.create_project("P", root)
     service = service_factory(root)
@@ -40,7 +40,7 @@ def test_create_project_from_bar_switches_to_it(root, service_factory):
 
 
 def test_switch_to_missing_project_is_rejected(root, service_factory):
-    from sillytherin_agent.api.handlers import projects as actions
+    from sillytherin_agent.api.handlers.panel import projects as actions
 
     project_service.create_project("P", root)
     service = service_factory(root)

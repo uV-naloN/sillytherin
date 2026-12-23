@@ -5,8 +5,8 @@ import asyncio
 import nbformat
 import pytest
 
-from sillytherin_agent.api.handlers import datasets as actions
-from sillytherin_agent.api.handlers.projects import switch_project
+from sillytherin_agent.api.handlers.panel import datasets as actions
+from sillytherin_agent.api.handlers.panel.projects import switch_project
 from sillytherin_agent.features.datasets.service.downloads import DatasetService
 from sillytherin_agent.features.notebook import repository as store
 from sillytherin_agent.features.notebook import rules as notebook_rules

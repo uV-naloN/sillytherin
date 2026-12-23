@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from pydantic import ValidationError
 
-from sillytherin_agent.api.page_bridge import PageBridge
+from sillytherin_agent.api.chats.page_bridge import PageBridge
 from sillytherin_agent.features.notebook.service.page_notebook import (
     INSTALL_FAILED_LINE,
     RERUN_NEEDED_LINE,
