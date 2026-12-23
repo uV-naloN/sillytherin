@@ -17,7 +17,8 @@ from sillytherin_agent.features.workspace.constants import READ_MAX_BYTES
 from sillytherin_agent.features.workspace.models import WorkspaceFile
 from sillytherin_agent.features.workspace.service import WorkspaceFiles
 from sillytherin_agent.features.workspace.tools import read as workspace_read
-from tests.fakes.tool_calls import call_tool, failure_text, fake_services
+from tests.fakes.open_files import Approval
+from tests.fakes.tool_calls import always_yes, call_tool, failure_text, fake_services
 
 TOOL = workspace_read.workspace_read
 PREVIOUS_TOOLS = [
@@ -91,6 +92,7 @@ def test_registered_with_the_notebook_toggle():
 
 def test_bound_service_is_used():
     spy = MagicMock()
+    spy.needs_approval.return_value = None
     spy.read_file.return_value = WorkspaceFile(".", "notes.md", 1, 1, "x")
     tools = bind_workspace_tools(
         notebook=MagicMock(), datasets=MagicMock(), workspace=spy
@@ -136,7 +138,10 @@ def test_runs_in_a_worker_thread(services, service, monkeypatch):
 
     monkeypatch.setattr(asyncio, "to_thread", spy)
     run({"path": "notes30.md"}, services)
-    assert [function.__name__ for function in seen] == ["read_file"]
+    assert [function.__name__ for function in seen] == [
+        "needs_approval",
+        "read_file",
+    ]
 
 
 def test_dot_dot_is_refused(services):
@@ -168,7 +173,8 @@ def test_no_host_path_in_results_or_errors(services, lab):
     assert all(str(lab) not in result for result in results)
 
 
-def test_content_not_in_step_line_or_logs(services, caplog):
+def test_content_not_in_step_line_or_logs(service, caplog):
+    services = fake_services(workspace=service, approve_hidden=always_yes)
     with caplog.at_level(logging.DEBUG):
         message = run({"path": ".env"}, services)
     assert "SECRET" in message.content
@@ -291,6 +297,7 @@ def test_docstring_explains_the_range_and_keeps_content_as_data():
 
 def test_bound_service_receives_the_range():
     spy = MagicMock()
+    spy.needs_approval.return_value = None
     spy.read_file.return_value = WorkspaceFile(".", "a.txt", 1, 1, "x")
     asyncio.run(
         call_tool(
@@ -396,3 +403,67 @@ def test_range_results_and_errors_have_no_host_path(services, lab):
     ):
         seen.append(failure_text(run(arguments, services)))
     assert all(str(lab) not in text for text in seen)
+
+
+# --- A hidden or sensitive file asks first ---
+
+
+def ask_and_run(service, path: str, answer: bool):
+    """The tool's message and the paths the Read / Skip card was shown for."""
+    approval = Approval(answer)
+    message = run(
+        {"path": path}, fake_services(workspace=service, approve_hidden=approval)
+    )
+    return message, approval.asked
+
+
+def declined_reason(message) -> str:
+    error = json.loads(failure_text(message))
+    assert error["error"] == "DECLINED" and "content" not in error
+    return error["reason"]
+
+
+def test_hidden_file_is_read_after_read(service):
+    message, asked = ask_and_run(service, ".env", True)
+    assert "SECRET" in json.loads(message.content)["content"]
+    assert asked == [".env"]
+
+
+def test_ordinary_file_never_asks(service):
+    message, asked = ask_and_run(service, "src/main.py", False)
+    assert message.status == "success" and asked == []
+
+
+def test_hidden_folder_is_listed_without_asking(service):
+    message, asked = ask_and_run(service, ".config", False)
+    assert json.loads(message.content)["kind"] == "folder" and asked == []
+
+
+def test_skip_reads_nothing(service, monkeypatch):
+    read_file = MagicMock()
+    monkeypatch.setattr(service, "read_file", read_file)
+    message, asked = ask_and_run(service, ".env", False)
+    assert declined_reason(message) == "hidden" and asked == [".env"]
+    read_file.assert_not_called()
+
+
+def test_sensitive_file_asks(service, lab):
+    (lab / "server.pem").write_text("-----BEGIN\n")
+    message, asked = ask_and_run(service, "server.pem", False)
+    assert declined_reason(message) == "sensitive" and asked == ["server.pem"]
+
+
+def test_shortcut_to_a_hidden_file_asks(service, lab):
+    (lab / "notes.txt").symlink_to(".env")
+    message, asked = ask_and_run(service, "notes.txt", False)
+    assert declined_reason(message) == "hidden" and asked == ["notes.txt"]
+
+
+def test_outside_hidden_file_never_asks(service):
+    message, asked = ask_and_run(service, "out-link/.env", True)
+    assert json.loads(failure_text(message))["reason"] == "outside" and asked == []
+
+
+def test_missing_hidden_file_never_asks(service):
+    message, asked = ask_and_run(service, ".missing", True)
+    assert json.loads(failure_text(message))["error"] == "NOT_FOUND" and asked == []

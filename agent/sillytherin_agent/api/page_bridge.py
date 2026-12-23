@@ -20,7 +20,7 @@ DEFAULT_TIMEOUT_SECONDS = (
 )
 RUN_TIMEOUT_SECONDS = 1800  # a cell may first need a large package
 QUICK_OPS = frozenset(
-    {"read", "focused_file", "focused_file_text"}
+    {"read", "focused_file", "focused_file_text", "find_open_file"}
 )  # nothing runs, so the short limit applies
 
 

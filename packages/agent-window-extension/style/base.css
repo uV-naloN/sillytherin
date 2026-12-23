@@ -474,6 +474,27 @@
   filter: brightness(1.08);
 }
 
+/* ---- the file the agent works in, while another tab is in front */
+
+.jp-AgentWindow-workingFile {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 8px;
+}
+
+.jp-AgentWindow-workingFile[hidden] {
+  display: none;
+}
+
+.jp-AgentWindow-workingFileName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---- composer */
 
 .jp-AgentWindow-composer {

@@ -114,7 +114,10 @@ TOOL_CASES = (
         workspace_read.workspace_read,
         {"path": "src/main.py", "start_line": None, "end_line": None},
     ),
-    (open_file.open_file_read, {"start_line": 2, "end_line": None}),
+    (
+        open_file.open_file_read,
+        {"path": "config.yaml", "start_line": 2, "end_line": None},
+    ),
 )
 PRIVATE_MARKER = "private-native-value"
 PROJECT = "project-a"

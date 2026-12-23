@@ -60,6 +60,15 @@ class FocusedTab:
 
 
 @dataclass(frozen=True)
+class OpenTab:
+    """An open tab that matches the asked name; never holds content."""
+
+    state: str  # notebook, not_text, preview or text
+    path: str  # as the page reported it, not checked yet
+    other_drive: bool  # the file is not on JupyterLab's own drive
+
+
+@dataclass(frozen=True)
 class FocusedFile:
     """The live text of the file in front, as the user sees it."""
 

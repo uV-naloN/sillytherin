@@ -9,6 +9,9 @@ import re
 
 from sillytherin_agent.features.workspace.constants import (
     LIST_MAX_ENTRIES,
+    SENSITIVE_ENDINGS,
+    SENSITIVE_PARTS,
+    SENSITIVE_STARTS,
     SPECIAL_FILES_NOTE,
 )
 from sillytherin_agent.features.workspace.models import (
@@ -30,18 +33,34 @@ NONE_OPEN_MESSAGE = (
 )
 NOT_A_FILE_MESSAGE = "The tab in front is not a file."
 LAST_FILE_MESSAGE = (
-    "The last file the user worked in is {last_file}. Read it with workspace_read (notebook_read for a notebook) "
-    "and tell the user which file you read, as last saved."
+    "The last file the user worked in is ./{last_file}. Read it with open_file_read and that path "
+    "(notebook_read for a notebook) and tell the user which file you read."
 )
 NO_LAST_FILE_MESSAGE = "Ask the user which file they mean."
 NOTEBOOK_IN_FRONT_MESSAGE = "A notebook is in front. Use notebook_read for it."
 PREVIEW_MESSAGE = (
-    "A preview is in front, not the file's editor. Ask the user to open the file in the editor, "
-    "or read the saved version with workspace_read."
+    "A preview of ./{path} is in front. Read it with open_file_read and that path."
 )
 MOVED_MESSAGE = "The user switched tabs during the read. Call open_file_read again."
-HIDDEN_DECLINED_MESSAGE = (
-    "The user did not allow reading this hidden file. Do not read it another way."
+READ_DECLINED_MESSAGE = (
+    "The user did not allow reading this file. Do not read it another way."
+)
+NOT_OPEN_MESSAGE = (
+    "The user closed that file during the read. "
+    "Tell the user and ask whether to open it again."
+)
+SEVERAL_OPEN_MESSAGE = (
+    "Several files match. Ask the user which one, naming their folders, "
+    "then call open_file_read with that path as listed."
+)
+BACKGROUND_NOTEBOOK_MESSAGE = "That is a notebook. Ask the user to open it or click its tab, then use notebook_read."
+HIDDEN_NOT_OPENED_MESSAGE = (
+    "JupyterLab does not open hidden files in a tab. "
+    "Read the saved copy with workspace_read, which asks the user first."
+)
+TOO_BIG_TO_OPEN_MESSAGE = (
+    "That file is too big to open in a tab. "
+    "Offer to read a part of it with workspace_read."
 )
 NO_PAGE_MESSAGE = (
     "This chat is not connected to JupyterLab, so no open file can be seen."
@@ -361,7 +380,7 @@ def number_lines(text: str, first: int) -> str:
 
 
 def focused_state_error(state: str, last_file: str = "") -> WorkspaceError:
-    """Why the tab in front can't be read: nothing open, not a file, a notebook, a preview, or switched meanwhile."""
+    """Why the tab in front can't be read: nothing open, not a file, a notebook, or switched meanwhile."""
     if state == "not_a_file":
         advice = (
             LAST_FILE_MESSAGE.format(last_file=last_file)
@@ -375,10 +394,63 @@ def focused_state_error(state: str, last_file: str = "") -> WorkspaceError:
     code, reason, message = {
         "none": (ErrorCode.NOT_FOUND, "none_open", NONE_OPEN_MESSAGE),
         "notebook": (ErrorCode.NOT_TEXT, "notebook", NOTEBOOK_IN_FRONT_MESSAGE),
-        "preview": (ErrorCode.NOT_TEXT, "preview", PREVIEW_MESSAGE),
         "moved": (ErrorCode.STALE, "moved", MOVED_MESSAGE),
     }[state]
     return WorkspaceError(code, message, {"reason": reason})
+
+
+def not_open_error() -> WorkspaceError:
+    """The tab was closed between the check and the read."""
+    return WorkspaceError(ErrorCode.NOT_FOUND, NOT_OPEN_MESSAGE, {"reason": "not_open"})
+
+
+def several_open_error(paths: list[str]) -> WorkspaceError:
+    """More than one file matches the name; the paths to choose from."""
+    return WorkspaceError(
+        ErrorCode.NOT_FOUND,
+        SEVERAL_OPEN_MESSAGE,
+        {"reason": "several_open", "open_files": [f"./{path}" for path in paths]},
+    )
+
+
+def background_tab_error() -> WorkspaceError:
+    """The named file is a notebook, which this tool does not open."""
+    return WorkspaceError(
+        ErrorCode.NOT_TEXT, BACKGROUND_NOTEBOOK_MESSAGE, {"reason": "notebook"}
+    )
+
+
+def preview_error(path: str) -> WorkspaceError:
+    """A preview is in front; names its file so the editor can be opened."""
+    return WorkspaceError(
+        ErrorCode.NOT_TEXT,
+        PREVIEW_MESSAGE.format(path=path),
+        {"reason": "preview", "path": path},
+    )
+
+
+def hidden_not_opened_error() -> WorkspaceError:
+    """Jupyter Server refuses hidden files by default, and JupyterLab then shows an error dialog."""
+    return WorkspaceError(
+        ErrorCode.NOT_FOUND, HIDDEN_NOT_OPENED_MESSAGE, {"reason": "hidden_not_opened"}
+    )
+
+
+def too_big_to_open_error() -> WorkspaceError:
+    """The closed file is over OPEN_MAX_BYTES."""
+    return WorkspaceError(
+        ErrorCode.TOO_LARGE, TOO_BIG_TO_OPEN_MESSAGE, {"reason": "too_big_to_open"}
+    )
+
+
+def is_sensitive(path: str) -> bool:
+    """Whether the file's name suggests that it holds secrets."""
+    name = path.rpartition("/")[2].lower()
+    return (
+        name.endswith(SENSITIVE_ENDINGS)
+        or name.startswith(SENSITIVE_STARTS)
+        or any(part in name for part in SENSITIVE_PARTS)
+    )
 
 
 def is_hidden(path: str) -> bool:
@@ -386,11 +458,9 @@ def is_hidden(path: str) -> bool:
     return any(part.startswith(".") for part in path.split("/"))
 
 
-def hidden_declined_error() -> WorkspaceError:
-    """The user pressed Skip, or did not answer, for a hidden file."""
-    return WorkspaceError(
-        ErrorCode.DECLINED, HIDDEN_DECLINED_MESSAGE, {"reason": "hidden"}
-    )
+def read_declined_error(reason: str) -> WorkspaceError:
+    """The user pressed Skip, or did not answer, for a hidden or sensitive file."""
+    return WorkspaceError(ErrorCode.DECLINED, READ_DECLINED_MESSAGE, {"reason": reason})
 
 
 def no_page_error() -> WorkspaceError:

@@ -15,6 +15,7 @@ from sillytherin_agent.features.workspace.rules import focused_file_to_json
 from sillytherin_agent.features.workspace.service import PageFiles, WorkspaceFiles
 from sillytherin_agent.features.workspace.tools import open_file
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
+from tests.fakes.open_files import CONFIG_TEXT, Approval, FakePage
 from tests.fakes.tool_calls import (
     always_yes,
     call_tool,
@@ -23,55 +24,8 @@ from tests.fakes.tool_calls import (
 )
 
 TOOL = open_file.open_file_read
-CONFIG_TEXT = "port: 8080\n"
 CHECKED_ONLY = ["focused_file"]
 READ = ["focused_file", "focused_file_text"]
-
-
-class FakePage:
-    """Answers both page requests like JupyterLab and records them; `tab` and `text` override single fields."""
-
-    def __init__(self, path="config.yaml", content=CONFIG_TEXT, tab=None, text=None):
-        self.calls: list[tuple[str, dict]] = []
-        self.files = PageFiles(self._call)
-        self._path, self._content = path, content
-        self._tab, self._text = tab or {}, text or {}
-
-    @property
-    def ops(self) -> list[str]:
-        return [op for op, _args in self.calls]
-
-    async def _call(self, op, args):
-        self.calls.append((op, args))
-        if op == "focused_file":
-            return {
-                "state": "text",
-                "path": self._path,
-                "other_drive": False,
-                "last_file": self._path,
-            } | self._tab
-        rows = self._content.splitlines(keepends=True)
-        return {
-            "state": "text",
-            "path": self._path,
-            "content": "".join(rows[args["start_line"] - 1 : args["end_line"]]),
-            "size_bytes": len(self._content.encode()),
-            "file_lines": len(rows),
-            "truncated": False,
-            "unsaved": False,
-        } | self._text
-
-
-class Approval:
-    """Stands in for the Read / Skip card and records the paths it was shown for."""
-
-    def __init__(self, answer: bool) -> None:
-        self.asked: list[str] = []
-        self._answer = answer
-
-    async def __call__(self, path: str) -> bool:
-        self.asked.append(path)
-        return self._answer
 
 
 @pytest.fixture(autouse=True)
@@ -146,7 +100,7 @@ def test_tab_is_not_a_file_names_the_last_file(service):
     error = refusal(service, page)
     assert error.code == ErrorCode.NOT_FOUND
     assert error.details == {"reason": "not_a_file", "last_file": "config.yaml"}
-    assert "config.yaml" in error.message and "workspace_read" in error.message
+    assert "./config.yaml" in error.message and "open_file_read" in error.message
     assert page.ops == CHECKED_ONLY
 
 
@@ -245,7 +199,11 @@ def test_not_a_file_without_a_last_file(service):
 def test_preview_is_not_read(service):
     page = FakePage("src/README.md", tab={"state": "preview"})
     error = refusal(service, page)
-    assert (error.code, error.details) == (ErrorCode.NOT_TEXT, {"reason": "preview"})
+    assert (error.code, error.details) == (
+        ErrorCode.NOT_TEXT,
+        {"reason": "preview", "path": "src/README.md"},
+    )
+    assert "open_file_read" in error.message
     assert page.ops == CHECKED_ONLY
 
 
@@ -287,7 +245,7 @@ def test_bound_service_is_used():
     page = FakePage().files
     services = fake_services(page_files=page, approve_hidden=always_yes)
     asyncio.run(call_tool(tool, {}, services))
-    spy.read_focused.assert_awaited_once_with("p1", page, always_yes, None, None)
+    spy.read_focused.assert_awaited_once_with("p1", page, always_yes, None, None, None)
 
 
 def test_not_offered_without_the_notebook_switch():
@@ -295,9 +253,9 @@ def test_not_offered_without_the_notebook_switch():
     assert "open_file_read" not in names
 
 
-def test_a_path_argument_is_rejected(service):
+def test_an_unknown_argument_is_rejected(service):
     page = FakePage()
-    text = failure_text(use_tool(service, page, {"path": "x"}))
+    text = failure_text(use_tool(service, page, {"file": "x"}))
     assert "Invalid tool arguments" in text
     assert page.calls == []
 
