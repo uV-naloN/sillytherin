@@ -58,7 +58,7 @@ async def workspace_read(
 ) -> tuple[str, str]:
     """Open one text file of the user's open workspace, hidden files included, and return its content.
 
-    Use it for notes, code and config; no notebook cell is needed. Give the path relative to the open folder
+    Use it for notes, code and config; no notebook cell is needed. For the file on the user's screen, use open_file_read. Give the path relative to the open folder
     (call workspace_list first if unsure). A folder path returns its listing instead. A file too big to open whole
     opens from the start, cut on a whole character, and the result says it was cut and gives the file's total size; tell
     the user. To read a chosen part, for example the middle or end of a big file, give start_line and end_line (counting from

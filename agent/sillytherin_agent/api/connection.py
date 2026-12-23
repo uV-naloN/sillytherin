@@ -25,6 +25,7 @@ from sillytherin_agent.api.sessions import (
 from sillytherin_agent.features.chat.rules import history_page, keep_chat_choices
 from sillytherin_agent.features.chat.schemas import ChatLine
 from sillytherin_agent.features.chat.service.session_init import (
+    PAGE_FILES_KEY,
     PAGE_NOTEBOOK_KEY,
     current_selection,
     feature_toggles,
@@ -39,6 +40,7 @@ from sillytherin_agent.features.chat_history.schemas import ChatsChanged
 from sillytherin_agent.features.notebook.service.page_notebook import PageNotebook
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.features.projects.service import set_active_project
+from sillytherin_agent.features.workspace.service import PageFiles
 from sillytherin_agent.shared.wire import MAX_FRAME_BYTES, MAX_ID_CHARS, EventError
 
 POLICY_VIOLATION = 1008  # WebSocket close code: not the app's own page
@@ -177,10 +179,11 @@ async def serve_chat(
 
 
 def use_page_notebook(chat: OpenChat) -> None:
-    """This chat's tools read and run cells in the notebook open in JupyterLab instead of the app's own notebook."""
+    """This chat's tools use the notebook open in JupyterLab instead of the app's own, and can see the file in front."""
     if chat.page_bridge is None:
         chat.page_bridge = PageBridge(chat.outbox)
     chat.state.set(PAGE_NOTEBOOK_KEY, PageNotebook(chat.page_bridge.call))
+    chat.state.set(PAGE_FILES_KEY, PageFiles(chat.page_bridge.call))
 
 
 async def new_chat_ready(chat: OpenChat) -> SessionReady:

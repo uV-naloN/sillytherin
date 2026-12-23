@@ -19,6 +19,9 @@ DEFAULT_TIMEOUT_SECONDS = (
     180  # a cell may run for a while; a page that does not answer at all is given up on
 )
 RUN_TIMEOUT_SECONDS = 1800  # a cell may first need a large package
+QUICK_OPS = frozenset(
+    {"read", "focused_file", "focused_file_text"}
+)  # nothing runs, so the short limit applies
 
 
 class PageBridge:
@@ -47,7 +50,7 @@ class PageBridge:
                 raise WorkspaceError(
                     ErrorCode.NOT_FOUND, "JupyterLab is not connected to the agent."
                 )
-            limit = self._timeout if op == "read" else self._run_timeout
+            limit = self._timeout if op in QUICK_OPS else self._run_timeout
             try:
                 return await asyncio.wait_for(future, limit)
             except TimeoutError:

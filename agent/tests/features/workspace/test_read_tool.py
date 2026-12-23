@@ -104,6 +104,7 @@ def test_other_tools_unchanged():
     assert [tool.name for tool in WORKSPACE_TOOLS] == [
         *PREVIOUS_TOOLS,
         "workspace_read",
+        "open_file_read",
     ]
 
 
