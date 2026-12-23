@@ -6,7 +6,7 @@ import pytest
 
 from sillytherin_agent import __main__ as command
 from sillytherin_agent.__main__ import read_arguments, server_settings
-from sillytherin_agent.api.guard import is_loopback_origin
+from sillytherin_agent.api.connection.guard import is_loopback_origin
 
 
 def test_allow_origin_adds_exactly_the_named_pages(tmp_path):

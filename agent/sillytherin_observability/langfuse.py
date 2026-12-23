@@ -26,9 +26,8 @@ from sillytherin_observability.dtos.reply_trace import RecordingLoss, ReplyTrace
 from sillytherin_observability.reply_trace import TraceClock
 
 if TYPE_CHECKING:
-    from sillytherin_agent.api.schemas import ServerLifespan
-
-    from sillytherin_agent.api.browser_views import AnswerWaitScope
+    from sillytherin_agent.api.app import ServerLifespan
+    from sillytherin_agent.api.views.questions import AnswerWaitScope
     from sillytherin_agent.features.chat.service.turn import TurnRunner
     from sillytherin_observability.turn_runner import HookedTurnRunner
 

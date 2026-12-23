@@ -3,7 +3,7 @@
 import pytest
 from starlette.testclient import TestClient
 
-from sillytherin_agent.api.sessions import ChatSessions
+from sillytherin_agent.api.chats.sessions import ChatSessions
 from sillytherin_observability.dtos.langfuse import ExportLoss, LossReason
 from sillytherin_observability.dtos.reply_trace import ReplyState, SpanOutcome
 from tests.agent.test_openrouter_relay_failure import (

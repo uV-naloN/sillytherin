@@ -1,4 +1,4 @@
-"""The chat ports for one browser tab: each one turns calls into events on that chat's socket."""
+"""Ask the user a question on the page and wait for the answer."""
 
 import asyncio
 import logging
@@ -6,167 +6,38 @@ import re
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext
-from typing import Literal, Protocol
+from typing import Literal
 
-from sillytherin_agent.agent.models import ReplyInterruptionReason
-from sillytherin_agent.agent.ports import ThinkingStep, ToolStep
 from sillytherin_agent.agent.tool_kit import (
     APPROVAL_TIMEOUT_SECONDS,
     DOWNLOAD_CHOICE,
     DOWNLOAD_OR_SKIP,
 )
-from sillytherin_agent.api.frames import (
+from sillytherin_agent.api.messages.outgoing import (
     AskClosed,
     AskOpened,
-    ChatMessage,
-    DownloadNoticeEvent,
-    GroupDone,
-    GroupLabel,
     KaggleDownloadAskOpened,
-    KagglePopup,
-    ModelSwitched,
-    PanelPropsEvent,
-    PickersChanged,
-    ReplyDelta,
-    ReplyEnded,
-    ReplyStarted,
-    ServerEvent,
-    SettingsChanged,
-    StepDone,
-    ThinkingDelta,
-    Toast,
 )
-from sillytherin_agent.features.chat_history.schemas import ChatGroupView, ChatsChanged
+from sillytherin_agent.api.views.sender import EventSender
 from sillytherin_agent.features.datasets.service.downloads import human_size
 from sillytherin_agent.features.kaggle.models import KaggleApprovalOffer
-from sillytherin_agent.features.kaggle.service import (
-    WAITING_POPUP_MESSAGE,
-    SignInPopupState,
-)
-from sillytherin_agent.features.notebook.schemas import NotebookProps
-from sillytherin_agent.shared.ui import (
-    Choice,
-    DownloadNotice,
-    Picker,
-    SettingSwitch,
-    ToastKind,
-)
-
-PROMPT_ID_BYTES = (
-    16  # prompt ids are unguessable, so one chat can't answer another's prompt
-)
-WAIT_SLICE_SECONDS = (
-    0.25  # how often a waiting prompt checks whether a page is looking at its chat
-)
-AnswerOutcome = Literal["accepted", "unknown", "unoffered"]
-AnswerWaitScope = Callable[[], AbstractContextManager[None]]
-
+from sillytherin_agent.shared.ui import Choice
 
 log = logging.getLogger(__name__)
 
 
-class EventSender(Protocol):
-    """Sends one event to the chat's page; a closed page drops it silently."""
-
-    async def send(self, event: ServerEvent) -> None: ...
-
-
-class AnswerEventSender(EventSender, Protocol):
-    async def try_send(self, event: ServerEvent) -> bool: ...
+PROMPT_ID_BYTES = (
+    16  # prompt ids are unguessable, so one chat can't answer another's prompt
+)
 
 
-class InMemoryChatState:
-    """One chat's values, kept in memory only: they go when the chat closes."""
-
-    def __init__(self, session_id: str) -> None:
-        self._session_id = session_id
-        self._values: dict[str, object] = {}
-
-    @property
-    def session_id(self) -> str:
-        return self._session_id
-
-    def get(self, key: str) -> object | None:
-        return self._values.get(key)
-
-    def set(self, key: str, value: object) -> None:
-        self._values[key] = value
+WAIT_SLICE_SECONDS = (
+    0.25  # how often a waiting prompt checks whether a page is looking at its chat
+)
 
 
-class SocketAnswerView:
-    def __init__(self, sender: AnswerEventSender, message_id: str) -> None:
-        self._sender = sender
-        self._message_id = message_id
-        self._has_started = False
-        self._start_accepted = False
-
-    async def stream(self, text: str) -> bool:
-        await self._start_once()
-        accepted = await self._sender.try_send(
-            ReplyDelta(message_id=self._message_id, text=text)
-        )
-        return self._start_accepted and accepted
-
-    async def finish(
-        self, text: str, *, interruption_reason: ReplyInterruptionReason | None = None
-    ) -> bool:
-        await self._start_once()
-        return await self._sender.try_send(
-            ReplyEnded(
-                message_id=self._message_id,
-                text=text,
-                interruption_reason=interruption_reason,
-            ),
-        )
-
-    async def _start_once(self) -> None:
-        if not self._has_started:
-            self._has_started = True
-            self._start_accepted = await self._sender.try_send(
-                ReplyStarted(message_id=self._message_id)
-            )
-
-
-class SocketThinkingStep:
-    def __init__(self, sender: EventSender, message_id: str) -> None:
-        self._sender = sender
-        self._message_id = message_id
-
-    async def stream(self, text: str) -> None:
-        await self._sender.send(ThinkingDelta(message_id=self._message_id, text=text))
-
-    async def close(self) -> None:
-        """The page closes the Thinking step when the answer starts, so there is nothing to send."""
-
-
-class SocketToolStep:
-    def __init__(self, sender: EventSender, message_id: str, title: str) -> None:
-        self._sender = sender
-        self._message_id = message_id
-        self._title = title
-
-    async def finish(self, output: str) -> None:
-        await self._sender.send(
-            StepDone(message_id=self._message_id, title=self._title, output=output)
-        )
-
-
-class SocketProgressView:
-    def __init__(self, sender: EventSender, message_id: str) -> None:
-        self._sender = sender
-        self._message_id = message_id
-
-    async def show_activity(self, label: str) -> None:
-        await self._sender.send(GroupLabel(message_id=self._message_id, label=label))
-
-    async def start_thinking(self) -> ThinkingStep:
-        return SocketThinkingStep(self._sender, self._message_id)
-
-    async def start_tool_step(self, title: str) -> ToolStep:
-        return SocketToolStep(self._sender, self._message_id, title)
-
-    async def close(self, summary: str) -> None:
-        await self._sender.send(GroupDone(message_id=self._message_id, label=summary))
+AnswerOutcome = Literal["accepted", "unknown", "unoffered"]
+AnswerWaitScope = Callable[[], AbstractContextManager[None]]
 
 
 class OpenPrompts:
@@ -317,81 +188,3 @@ def plain_prompt_label(text: str) -> str:
     label = " ".join(text.split())
     fence = "`" * (1 + max(map(len, re.findall(r"`+", label)), default=0))
     return f"{fence} {label} {fence}"
-
-
-class SocketToaster:
-    def __init__(self, sender: EventSender) -> None:
-        self._sender = sender
-
-    async def show_toast(self, text: str, kind: ToastKind) -> None:
-        await self._sender.send(Toast(kind=kind, text=text))
-
-
-class SocketChatPoster:
-    def __init__(self, sender: EventSender) -> None:
-        self._sender = sender
-
-    async def post(self, text: str) -> None:
-        await self._sender.send(ChatMessage(text=text))
-
-    async def show_download(self, notice: DownloadNotice) -> None:
-        """Send one toast update for a download into the open folder."""
-        await self._sender.send(
-            DownloadNoticeEvent(
-                id=notice.id, state=notice.state, message=notice.message
-            )
-        )
-
-
-class SocketChatListSink:
-    def __init__(self, sender: EventSender) -> None:
-        self._sender = sender
-
-    async def send_chat_groups(self, groups: list[ChatGroupView]) -> None:
-        await self._sender.send(ChatsChanged(chat_groups=groups))
-
-
-class SocketPanelSink:
-    def __init__(self, sender: EventSender) -> None:
-        self._sender = sender
-
-    async def show_panel(self, props: NotebookProps) -> None:
-        await self._sender.send(PanelPropsEvent(props=dict(props)))
-
-
-class SocketSettingsView:
-    def __init__(self, sender: EventSender) -> None:
-        self._sender = sender
-
-    async def show_settings(self, switches: Sequence[SettingSwitch]) -> dict[str, bool]:
-        await self._sender.send(SettingsChanged(switches=list(switches)))
-        return {switch.id: switch.initial for switch in switches}
-
-    async def show_pickers(self, pickers: Sequence[Picker]) -> None:
-        await self._sender.send(PickersChanged(pickers=list(pickers)))
-
-    async def show_model_switched(self, text: str) -> None:
-        await self._sender.send(ModelSwitched(text=text))
-
-
-class SocketSignInPopup:
-    """The Kaggle sign-in pop-up in the chat that turned the switch on."""
-
-    def __init__(self, sender: EventSender) -> None:
-        self._sender = sender
-        self._authorize_url = ""
-
-    async def show(self, authorize_url: str) -> None:
-        self._authorize_url = authorize_url
-        await self._sender.send(
-            KagglePopup(
-                state="waiting",
-                authorize_url=authorize_url,
-                message=WAITING_POPUP_MESSAGE,
-            )
-        )
-
-    async def finish(self, state: SignInPopupState, message: str) -> None:
-        await self._sender.send(
-            KagglePopup(state=state, authorize_url=self._authorize_url, message=message)
-        )

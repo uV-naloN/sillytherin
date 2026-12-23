@@ -7,7 +7,7 @@ from starlette.websockets import WebSocketDisconnect
 import sillytherin_agent.__main__ as command
 from sillytherin_agent.__main__ import read_arguments, server_settings
 from sillytherin_agent.api.app import ServerSettings, create_app
-from sillytherin_agent.api.guard import DEV_PAGE_ORIGINS
+from sillytherin_agent.api.connection.guard import DEV_PAGE_ORIGINS
 from tests.fakes.app import OWN_HOST, OWN_PAGE, PORT
 
 VITE_PAGE = "http://localhost:5173"

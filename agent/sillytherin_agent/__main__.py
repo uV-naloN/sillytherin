@@ -17,7 +17,7 @@ DEFAULT_PORT = 8000
 
 def loopback_origin(value: str) -> str:
     """One origin of a page on this PC, e.g. `http://127.0.0.1:8888`; anything else is refused at start."""
-    from sillytherin_agent.api.guard import is_loopback_origin
+    from sillytherin_agent.api.connection.guard import is_loopback_origin
 
     if not is_loopback_origin(value):
         raise argparse.ArgumentTypeError(
@@ -83,7 +83,7 @@ def warn_about_dev_mode() -> None:
 def server_settings(arguments: argparse.Namespace, page_dir: Path) -> "ServerSettings":
     """What the server needs from the start arguments; --dev adds the Vite page's origins, --allow-origin adds the ones named."""
     from sillytherin_agent.api.app import ServerSettings
-    from sillytherin_agent.api.guard import DEV_PAGE_ORIGINS
+    from sillytherin_agent.api.connection.guard import DEV_PAGE_ORIGINS
 
     extra_origins = (DEV_PAGE_ORIGINS if arguments.dev else frozenset()) | frozenset(
         arguments.allow_origin
@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> None:
 
     import uvicorn
 
-    from sillytherin_agent.api.frames import MAX_FRAME_BYTES
+    from sillytherin_agent.shared.wire import MAX_FRAME_BYTES
 
     settings = server_settings(arguments, ROOT / "frontend" / "dist")
     app = create_runtime_app(settings)

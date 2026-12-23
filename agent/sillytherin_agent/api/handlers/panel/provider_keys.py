@@ -1,11 +1,9 @@
 """Handle the Providers section of Settings: list, save and remove keys."""
 
-import logging
-
 from pydantic import ValidationError
 
-from sillytherin_agent.api.frames import PanelAction
-from sillytherin_agent.api.sessions import OpenChat
+from sillytherin_agent.api.chats.open_chat import OpenChat
+from sillytherin_agent.api.messages.incoming import PanelAction
 from sillytherin_agent.features.provider_keys.constants import (
     LIST_ACTION,
     REMOVE_ACTION,
@@ -20,7 +18,6 @@ from sillytherin_agent.features.provider_keys.schemas import (
     SaveKeyPayload,
 )
 
-log = logging.getLogger(__name__)
 GENERIC_FAILURE = "Something went wrong; see the app log."
 
 

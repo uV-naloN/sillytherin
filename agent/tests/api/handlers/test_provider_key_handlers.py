@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from sillytherin_agent.api import dispatch
+from sillytherin_agent.api.handlers import router as dispatch
 from tests.fakes.app import events_until, model_picker, open_tab
 
 # Baseline: an open tab and no keys

@@ -118,7 +118,10 @@ def test_switch_shows_not_connected() -> None:
 
 def test_account_change_resends_settings_to_every_chat() -> None:
     # Changed: two live chats; the account becomes connected · Then: both get Settings with the switch on, each with its own model widgets · Demonstrates: one account for every open chat
-    from sillytherin_agent.api.pushes import ChatRegistry, SessionWorkspaceLink
+    from sillytherin_agent.api.broadcast.open_chats import (
+        ChatRegistry,
+        SessionWorkspaceLink,
+    )
 
     received: dict[str, list] = {}
 
@@ -227,9 +230,12 @@ def test_popup_updates_when_sign_in_ends(tmp_path) -> None:
 
 def test_unchanged_switch_does_nothing(monkeypatch, tmp_path, service_factory) -> None:
     # Changed: other settings change, the switch doesn't · Then: no account call, no toast · Demonstrates: changing thinking effort doesn't touch Kaggle
-    from sillytherin_agent.api.handlers import datasets as dataset_handlers
-    from sillytherin_agent.api.handlers.datasets import apply_kaggle_switch
-    from sillytherin_agent.api.pushes import ChatRegistry, SessionWorkspaceLink
+    from sillytherin_agent.api.broadcast.open_chats import (
+        ChatRegistry,
+        SessionWorkspaceLink,
+    )
+    from sillytherin_agent.api.handlers.panel import datasets as dataset_handlers
+    from sillytherin_agent.api.handlers.panel.datasets import apply_kaggle_switch
     from sillytherin_agent.features.datasets.service.downloads import DatasetService
     from tests.conftest import make_panel_actions
 

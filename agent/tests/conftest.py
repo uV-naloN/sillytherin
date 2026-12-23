@@ -11,8 +11,9 @@ import nbformat
 import pytest
 
 from sillytherin_agent import config
-from sillytherin_agent.api.dispatch import PanelActions
-from sillytherin_agent.api.pushes import ChatRegistry, PanelRegistry
+from sillytherin_agent.api.broadcast.open_chats import ChatRegistry
+from sillytherin_agent.api.broadcast.panels import PanelRegistry
+from sillytherin_agent.api.handlers.panel.actions import PanelActions
 from sillytherin_agent.features.app_settings.repository import SqlAppSettings
 from sillytherin_agent.features.app_settings.service import AppSettings
 from sillytherin_agent.features.chat.service.session_init import switches_for

@@ -52,6 +52,7 @@ PANEL_ACTIONS: dict[
     ),
 }
 
+
 EDIT_ACTIONS = {
     "nb_add_cell",
     "nb_update_cell",

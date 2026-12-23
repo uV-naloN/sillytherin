@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from sillytherin_agent.agent.history import from_langchain, to_langchain
-from sillytherin_agent.api.sessions import ChatSessions
+from sillytherin_agent.api.chats.sessions import ChatSessions
 from sillytherin_agent.features.datasets.clients.links import find_pasted_links
 from sillytherin_agent.features.datasets.service.downloads import DatasetService
 from sillytherin_agent.features.notebook.service import NotebookService

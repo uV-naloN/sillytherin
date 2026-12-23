@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from sillytherin_agent.api.dispatch import GENERIC_FAILURE
+from sillytherin_agent.api.chats.open_chat import GENERIC_FAILURE
 from sillytherin_agent.features.kaggle.models import (
     MyDatasetsAnswer,
     OwnedDataset,

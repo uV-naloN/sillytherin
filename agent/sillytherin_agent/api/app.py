@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI, Query, Request, Response, WebSocket
 from fastapi.responses import FileResponse, PlainTextResponse
 
-from sillytherin_agent.api.connection import serve_chat
-from sillytherin_agent.api.guard import is_allowed_host
+from sillytherin_agent.api.connection.guard import is_allowed_host
+from sillytherin_agent.api.connection.serve import serve_chat
 
 if TYPE_CHECKING:
     from sillytherin_agent.bootstrap import AppContainer, WorkspaceRuntime

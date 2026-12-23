@@ -1,39 +1,32 @@
-"""Manage the WebSocket connection to an open chat."""
+"""Serve one page connection: check it, find its chat, greet it, then read its messages."""
 
 import logging
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from sillytherin_agent.api.browser_views import SocketChatListSink
-from sillytherin_agent.api.dispatch import handle_frame
-from sillytherin_agent.api.guard import is_allowed_host, is_allowed_origin
-from sillytherin_agent.api.page_bridge import PageBridge
-from sillytherin_agent.api.pushes import current_chat_groups
-from sillytherin_agent.api.session_frames import (
+from sillytherin_agent.api.chats.ids import short
+from sillytherin_agent.api.chats.open_chat import OpenChat
+from sillytherin_agent.api.chats.page_bridge import PageBridge
+from sillytherin_agent.api.chats.sessions import ChatSessions
+from sillytherin_agent.api.connection.guard import is_allowed_host, is_allowed_origin
+from sillytherin_agent.api.connection.session_ready import (
+    messages_from_saved,
+    new_chat_ready,
+    rebuilt_chat_ready,
+    resumed_chat_ready,
+    running_reply_of,
+)
+from sillytherin_agent.api.handlers.router import handle_frame
+from sillytherin_agent.api.messages.outgoing import (
     AskOpened,
     ChatClosed,
     ErrorEvent,
-    SessionReady,
     Toast,
 )
-from sillytherin_agent.api.sessions import (
-    ChatSessions,
-    OpenChat,
-    running_reply_of,
-    short,
-)
-from sillytherin_agent.features.chat.rules import history_page, keep_chat_choices
-from sillytherin_agent.features.chat.schemas import ChatLine
+from sillytherin_agent.api.views.screen import SocketChatListSink
 from sillytherin_agent.features.chat.service.session_init import (
     PAGE_FILES_KEY,
     PAGE_NOTEBOOK_KEY,
-    current_selection,
-    feature_toggles,
-    history_of,
-    opening_controls,
-    pickers_for,
-    start_chat_values,
-    switches_for,
 )
 from sillytherin_agent.features.chat_history.models import SavedChat
 from sillytherin_agent.features.chat_history.schemas import ChatsChanged
@@ -43,6 +36,7 @@ from sillytherin_agent.features.projects.service import set_active_project
 from sillytherin_agent.features.workspace.service import PageFiles
 from sillytherin_agent.shared.wire import MAX_FRAME_BYTES, MAX_ID_CHARS, EventError
 
+log = logging.getLogger(__name__)
 POLICY_VIOLATION = 1008  # WebSocket close code: not the app's own page
 MESSAGE_TOO_BIG = 1009
 BAD_REQUEST_CLOSE = 4400  # application close codes: the page was refused, or the chat it asked for is gone
@@ -59,9 +53,6 @@ def apply_requested_project(chat: OpenChat, requested_project_id: str | None) ->
     }
     if requested_project_id in known:
         set_active_project(chat.state, requested_project_id)
-
-
-log = logging.getLogger(__name__)
 
 
 async def serve_chat(
@@ -186,66 +177,6 @@ def use_page_notebook(chat: OpenChat) -> None:
     chat.state.set(PAGE_FILES_KEY, PageFiles(chat.page_bridge.call))
 
 
-async def new_chat_ready(chat: OpenChat) -> SessionReady:
-    llm = chat.panel_actions.llm_provider
-    start_chat_values(chat.state, llm)
-    pickers, switches = await opening_controls(
-        chat.state, chat.panel_actions.kaggle_account.status(), llm
-    )
-    panel = await chat.panel_actions.open_chat(chat.workspace_binding)
-    return SessionReady(
-        chat_id=chat.session_id,
-        messages=[],
-        pickers=pickers,
-        settings=switches,
-        panel=dict(panel),
-        agent_mode=chat.agent_mode,
-        chat_groups=current_chat_groups(chat),
-    )
-
-
-async def resumed_chat_ready(chat: OpenChat) -> SessionReady:
-    chosen = feature_toggles(chat.state)
-    llm = chat.panel_actions.llm_provider
-    switches = keep_chat_choices(
-        await switches_for(chat.state, chat.panel_actions.kaggle_account.status(), llm),
-        chosen,
-    )
-    panel = await chat.panel_actions.open_chat(chat.workspace_binding)
-    messages, has_more_before = history_page(history_of(chat.state))
-    return SessionReady(
-        chat_id=chat.session_id,
-        messages=messages,
-        has_more_before=has_more_before,
-        pickers=await pickers_for(current_selection(chat.state), llm),
-        settings=switches,
-        panel=dict(panel),
-        agent_mode=chat.agent_mode,
-        chat_groups=current_chat_groups(chat),
-    )
-
-
-async def rebuilt_chat_ready(chat: OpenChat) -> SessionReady:
-    """A saved chat brought back from the database: its Settings start at their defaults, as in a new chat."""
-    pickers, switches = await opening_controls(
-        chat.state,
-        chat.panel_actions.kaggle_account.status(),
-        chat.panel_actions.llm_provider,
-    )
-    panel = await chat.panel_actions.open_chat(chat.workspace_binding)
-    messages, has_more_before = history_page(history_of(chat.state))
-    return SessionReady(
-        chat_id=chat.session_id,
-        messages=messages,
-        has_more_before=has_more_before,
-        pickers=pickers,
-        settings=switches,
-        panel=dict(panel),
-        agent_mode=chat.agent_mode,
-        chat_groups=current_chat_groups(chat),
-    )
-
-
 async def reopen_saved_chat(
     websocket: WebSocket,
     sessions: ChatSessions,
@@ -283,11 +214,6 @@ async def resend_open_cards(chat: OpenChat, cards: list[AskOpened]) -> None:
     """After session.ready, show again each question that is still waiting for this customer's answer."""
     for card in cards:
         await chat.outbox.send(card)
-
-
-def messages_from_saved(saved: SavedChat) -> tuple[list[ChatLine], bool]:
-    """The newest page of a saved chat's messages with work steps as saved, for a chat in memory that is not replying."""
-    return history_page(list(saved.entries))
 
 
 async def read_events(websocket: WebSocket, chat: OpenChat) -> None:

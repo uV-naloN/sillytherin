@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 from starlette.websockets import WebSocketDisconnected
 
-from sillytherin_agent.api.connection import read_events
-from sillytherin_agent.api.sessions import ChatOutbox
+from sillytherin_agent.api.chats.outbox import ChatOutbox
+from sillytherin_agent.api.connection.serve import read_events
 
 
 class DisconnectedSocket:

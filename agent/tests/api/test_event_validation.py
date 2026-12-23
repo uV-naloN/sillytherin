@@ -7,14 +7,11 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from sillytherin_agent import config
-from sillytherin_agent.api.frames import (
-    MAX_FRAME_BYTES,
-    MAX_MESSAGE_CHARS,
-    AgentModeSet,
-    parse_page_event,
-)
-from sillytherin_agent.api.sessions import ChatSessions
+from sillytherin_agent.api.chats.sessions import ChatSessions
+from sillytherin_agent.api.messages.incoming import parse_page_event
+from sillytherin_agent.features.chat.schemas import AgentModeSet
 from sillytherin_agent.features.chat.service.session_init import SETTINGS_KEY
+from sillytherin_agent.shared.wire import MAX_FRAME_BYTES, MAX_MESSAGE_CHARS
 from tests.fakes.app import (
     events_until,
     open_tab,

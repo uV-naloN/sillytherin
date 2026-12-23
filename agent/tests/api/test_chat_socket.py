@@ -9,11 +9,11 @@ from starlette.websockets import WebSocketDisconnect
 
 from sillytherin_agent.agent import tool_kit as approval
 from sillytherin_agent.agent.ports import ChatState
-from sillytherin_agent.api.frames import MAX_FRAME_BYTES
-from sillytherin_agent.api.sessions import ChatSessions
+from sillytherin_agent.api.chats.sessions import ChatSessions
 from sillytherin_agent.features.chat.schemas import AgentMode, UserMessage
 from sillytherin_agent.features.chat.service.turn import TurnViews
 from sillytherin_agent.features.web.tools import web_search
+from sillytherin_agent.shared.wire import MAX_FRAME_BYTES
 from tests.fakes.app import (
     HANG,
     OWN_HOST,

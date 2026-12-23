@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from sillytherin_agent.api.frames import PanelAction
-from sillytherin_agent.api.pushes import SessionWorkspaceLink
-from sillytherin_agent.api.sessions import KaggleSocketSelections, OpenChat
+from sillytherin_agent.api.broadcast.open_chats import SessionWorkspaceLink
+from sillytherin_agent.api.chats.open_chat import KaggleSocketSelections, OpenChat
+from sillytherin_agent.api.messages.incoming import PanelAction
 from sillytherin_agent.features.datasets.constants import (
     DOWNLOAD_ACTION,
     MAX_PENDING_IMPORTS,
@@ -38,7 +38,7 @@ from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 from sillytherin_agent.shared.ui import ToastKind
 
 if TYPE_CHECKING:
-    from sillytherin_agent.api.dispatch import PanelActions
+    from sillytherin_agent.api.handlers.panel.actions import PanelActions
 
 log = logging.getLogger(__name__)
 SendToast = Callable[[str, ToastKind], Awaitable[None]]

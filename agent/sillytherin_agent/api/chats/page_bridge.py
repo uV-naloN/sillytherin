@@ -5,20 +5,24 @@ goes away or the turn stops, every waiting request ends with an error, so no rep
 """
 
 import asyncio
-import logging
 import secrets
 from typing import Any
 
-from sillytherin_agent.api.session_frames import NotebookRequest
-from sillytherin_agent.api.sessions import ChatOutbox
+from sillytherin_agent.api.chats.outbox import ChatOutbox
+from sillytherin_agent.api.messages.outgoing import NotebookRequest
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
-log = logging.getLogger(__name__)
 REQUEST_ID_BYTES = 9
+
+
 DEFAULT_TIMEOUT_SECONDS = (
     180  # a cell may run for a while; a page that does not answer at all is given up on
 )
+
+
 RUN_TIMEOUT_SECONDS = 1800  # a cell may first need a large package
+
+
 QUICK_OPS = frozenset(
     {"read", "focused_file", "focused_file_text", "find_open_file"}
 )  # nothing runs, so the short limit applies
