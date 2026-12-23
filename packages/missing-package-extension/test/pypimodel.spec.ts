@@ -1,8 +1,8 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { PyPIModel } from '../src/pypimodel';
-import type { FetchSearchPage, INamesPage } from '../src/pypirequest';
+import { PyPIModel } from '../src/pypi/pypimodel';
+import type { FetchSearchPage, INamesPage } from '../src/pypi/pypirequest';
 
 const FIRST: INamesPage = { names: ['a', 'b'], next: 'b' };
 const LAST: INamesPage = { names: ['c'], next: null };

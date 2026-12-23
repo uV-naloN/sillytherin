@@ -10,17 +10,14 @@ import { VDomModel } from '@jupyterlab/ui-components';
 import { Signal } from '@lumino/signaling';
 import { addPackage } from './addpackage';
 import { changePackage } from './changepackage';
-import type { InstallEvents } from './events';
-import type {
-  IChangeRequest,
-  IListReply,
-  IPackage,
-  IRemoveRequest
-} from './kernelcode';
-import { listCode, parseList } from './kernelcode';
-import { runSnippet } from './kernelrun';
-import type { IPackageSpec } from './packagespec';
-import { canonicalName } from './packagespec';
+import type { InstallEvents } from '../events';
+import type { IChangeRequest } from '../kernel/changecode';
+import type { IListReply, IPackage } from '../kernel/listcode';
+import type { IRemoveRequest } from '../kernel/removecode';
+import { listCode, parseList } from '../kernel/listcode';
+import { runSnippet } from '../kernel/kernelrun';
+import type { IPackageSpec } from '../kernel/packagespec';
+import { canonicalName } from '../kernel/packagespec';
 import { removePackage } from './removepackage';
 
 /**

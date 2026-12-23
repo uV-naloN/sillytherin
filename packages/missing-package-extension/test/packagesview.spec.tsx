@@ -8,9 +8,9 @@ import type {
   IInstallView,
   PackagesModel,
   PackagesState
-} from '../src/packagesmodel';
-import { PackagesView } from '../src/packagesview';
-import { PyPIModel } from '../src/pypimodel';
+} from '../src/panel/packagesmodel';
+import { PackagesView } from '../src/panel/packagesview';
+import { PyPIModel } from '../src/pypi/pypimodel';
 
 class FakeModel extends VDomModel {
   state: PackagesState = {

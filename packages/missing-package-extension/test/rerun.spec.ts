@@ -4,7 +4,7 @@
 import type { Cell } from '@jupyterlab/cells';
 import { NotebookActions, type NotebookPanel } from '@jupyterlab/notebook';
 import type { Signal } from '@lumino/signaling';
-import { continueRun, rerunCell } from '../src/rerun';
+import { continueRun, rerunCell } from '../src/autoinstall/rerun';
 
 jest.mock('@jupyterlab/notebook', () => {
   const { Signal } = jest.requireActual('@lumino/signaling');

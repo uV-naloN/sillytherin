@@ -3,7 +3,7 @@
 
 import { Notification } from '@jupyterlab/apputils';
 import { nullTranslator } from '@jupyterlab/translation';
-import { removePackage } from '../src/removepackage';
+import { removePackage } from '../src/panel/removepackage';
 import type { Reply } from './fakekernel';
 import { fakeKernel } from './fakekernel';
 

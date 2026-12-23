@@ -4,11 +4,11 @@
 import { Notification } from '@jupyterlab/apputils';
 import type { Kernel } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
-import type { IAddReply } from './kernelcode';
-import { addCode, parseAdd } from './kernelcode';
-import { runSnippet } from './kernelrun';
-import type { IPackageSpec } from './packagespec';
-import { detailsAction, movedText, showToast } from './toasts';
+import type { IAddReply } from '../kernel/addcode';
+import { addCode, parseAdd } from '../kernel/addcode';
+import { runSnippet } from '../kernel/kernelrun';
+import type { IPackageSpec } from '../kernel/packagespec';
+import { detailsAction, movedText, showToast } from '../toasts';
 
 /**
  * Add one package in the kernel's venv and report it in a toast; never rejects.

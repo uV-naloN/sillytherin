@@ -14,18 +14,17 @@ import { ICommandPalette } from '@jupyterlab/apputils';
 import { INotebookTracker, NotebookActions } from '@jupyterlab/notebook';
 import { ITranslator } from '@jupyterlab/translation';
 import { listIcon } from '@jupyterlab/ui-components';
-import type { Message } from '@lumino/messaging';
-import { Panel } from '@lumino/widgets';
+import { DeferredPanel } from './panel/deferredpanel';
 import { InstallEvents } from './events';
-import type { MissingPackageInstaller } from './missingpackages';
+import type { MissingPackageInstaller } from './autoinstall/missingpackages';
 import {
   interruptedPanel,
   markInstallOnly,
   runAllPanel,
-  RunLog,
   startHandling,
   waitForInstall
-} from './runs';
+} from './autoinstall/runcommands';
+import { RunLog } from './autoinstall/runs';
 
 const WAIT_COMMAND = 'missing-package:wait';
 const INSTALL_ONLY_COMMAND = 'missing-package:install-only';
@@ -55,15 +54,16 @@ const plugin: JupyterFrontEndPlugin<void> = {
         return;
       }
       // Loaded on the first failed run, not at start-up.
-      const loaded = (installer ??= import('./missingpackages').then(
-        ({ MissingPackageInstaller }) =>
-          new MissingPackageInstaller({
-            tracker,
-            trans,
-            runs,
-            events: installEvents
-          })
-      ));
+      const loaded = (installer ??=
+        import('./autoinstall/missingpackages').then(
+          ({ MissingPackageInstaller }) =>
+            new MissingPackageInstaller({
+              tracker,
+              trans,
+              runs,
+              events: installEvents
+            })
+        ));
       startHandling(runs, args, () =>
         loaded.then(handler => handler.handle(args, failure.run))
       );
@@ -147,40 +147,6 @@ const plugin: JupyterFrontEndPlugin<void> = {
 };
 
 /**
- * A panel that loads its content the first time it is shown.
- */
-class DeferredPanel extends Panel {
-  constructor(load: (host: Panel) => Promise<void>) {
-    super();
-    this._load = load;
-  }
-
-  protected onAfterAttach(msg: Message): void {
-    super.onAfterAttach(msg);
-    // A panel that is attached while visible gets no `after-show`.
-    if (this.isVisible) {
-      this._fill();
-    }
-  }
-
-  protected onAfterShow(msg: Message): void {
-    super.onAfterShow(msg);
-    this._fill();
-  }
-
-  private _fill(): void {
-    this._filling ??= this._load(this).catch(reason => {
-      // Tried again the next time the panel is shown.
-      this._filling = null;
-      console.error(reason);
-    });
-  }
-
-  private _load: (host: Panel) => Promise<void>;
-  private _filling: Promise<void> | null = null;
-}
-
-/**
  * Shows the packages of the current notebook in a left sidebar panel.
  */
 const panelPlugin: JupyterFrontEndPlugin<void> = {
@@ -200,9 +166,9 @@ const panelPlugin: JupyterFrontEndPlugin<void> = {
     const panel = new DeferredPanel(async host => {
       const [{ PackagesModel }, { PyPIModel }, { PackagesView }] =
         await Promise.all([
-          import('./packagesmodel'),
-          import('./pypimodel'),
-          import('./packagesview')
+          import('./panel/packagesmodel'),
+          import('./pypi/pypimodel'),
+          import('./panel/packagesview')
         ]);
       const model = new PackagesModel({
         tracker,

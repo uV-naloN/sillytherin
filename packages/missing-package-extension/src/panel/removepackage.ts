@@ -4,10 +4,10 @@
 import { Notification } from '@jupyterlab/apputils';
 import type { Kernel } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
-import type { IRemoveReply, IRemoveRequest } from './kernelcode';
-import { parseRemove, removeCode } from './kernelcode';
-import { runSnippet } from './kernelrun';
-import { detailsAction, showToast } from './toasts';
+import type { IRemoveReply, IRemoveRequest } from '../kernel/removecode';
+import { parseRemove, removeCode } from '../kernel/removecode';
+import { runSnippet } from '../kernel/kernelrun';
+import { detailsAction, showToast } from '../toasts';
 
 /**
  * Remove one package from the kernel's venv and report it in a toast; never

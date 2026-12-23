@@ -1,7 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { recognisedImport } from '../src/packagenames';
+import { recognisedImport } from '../src/autoinstall/packagenames';
 import recognised from '../src/recognised.json';
 
 /** A kernel error as the notebook reports it. */

@@ -1,8 +1,8 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { PyPIDetails } from '../src/pypidetails';
-import type { IPackageDetails } from '../src/pypirequest';
+import { PyPIDetails } from '../src/pypi/pypidetails';
+import type { IPackageDetails } from '../src/pypi/pypirequest';
 
 function details(name: string): IPackageDetails {
   return { name, version: '1.0', summary: 's' };

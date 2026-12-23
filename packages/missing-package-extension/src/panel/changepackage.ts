@@ -4,10 +4,10 @@
 import { Notification } from '@jupyterlab/apputils';
 import type { Kernel } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
-import type { IChangeReply, IChangeRequest } from './kernelcode';
-import { changeCode, parseChange } from './kernelcode';
-import { runSnippet } from './kernelrun';
-import { detailsAction, movedText, showToast } from './toasts';
+import type { IChangeReply, IChangeRequest } from '../kernel/changecode';
+import { changeCode, parseChange } from '../kernel/changecode';
+import { runSnippet } from '../kernel/kernelrun';
+import { detailsAction, movedText, showToast } from '../toasts';
 
 /**
  * Change one package in the kernel's venv and report it in a toast; never

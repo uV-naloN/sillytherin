@@ -6,7 +6,7 @@ import {
   fetchDetails,
   fetchNamesPage,
   fetchSearchPage
-} from '../src/pypirequest';
+} from '../src/pypi/pypirequest';
 
 /** Settings whose server answers with `body`. */
 function setup(body: unknown, status = 200) {
