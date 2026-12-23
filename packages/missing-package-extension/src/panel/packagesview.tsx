@@ -11,8 +11,8 @@ import { Panel } from '@lumino/widgets';
 import * as React from 'react';
 import type { PackagesModel } from './packagesmodel';
 import { PackagesPanel } from './packagespanel';
-import { PyPIBrowser } from './pypibrowser';
-import type { PyPIModel } from './pypimodel';
+import { PyPIBrowser } from '../pypi/pypibrowser';
+import type { PyPIModel } from '../pypi/pypimodel';
 
 /** The lists of the packages view. */
 export type PackagesTab = 'installed' | 'browse';

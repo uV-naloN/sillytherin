@@ -4,7 +4,7 @@
 import { Dialog, Notification, showDialog } from '@jupyterlab/apputils';
 import type { TranslationBundle } from '@jupyterlab/translation';
 import { Widget } from '@lumino/widgets';
-import type { IChangedPackage } from './kernelcode';
+import type { IChangedPackage } from './kernel/replies';
 
 /**
  * Update the toast `id`, or emit a new one; returns the id now shown.

@@ -22,10 +22,10 @@
     "lib": "lib/"
   },
   "files": [
-    "lib/*.d.ts",
-    "lib/*.js.map",
-    "lib/*.js",
-    "lib/*.json",
+    "lib/**/*.d.ts",
+    "lib/**/*.js.map",
+    "lib/**/*.js",
+    "lib/**/*.json",
     "src/**/*.{ts,tsx}",
     "style/base.css",
     "style/index.css",

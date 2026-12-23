@@ -8,11 +8,11 @@ import { nullTranslator } from '@jupyterlab/translation';
 import { Signal } from '@lumino/signaling';
 import { Widget } from '@lumino/widgets';
 import { InstallEvents } from '../src/events';
-import { MissingPackageInstaller } from '../src/missingpackages';
+import { MissingPackageInstaller } from '../src/autoinstall/missingpackages';
 import { fakeKernel } from './fakekernel';
 import type { FakeKernel, Reply } from './fakekernel';
-import type { IRerunOutcome } from '../src/rerun';
-import { RunLog } from '../src/runs';
+import type { IRerunOutcome } from '../src/autoinstall/rerun';
+import { RunLog } from '../src/autoinstall/runs';
 
 jest.mock('@jupyterlab/apputils', () => {
   const actual = jest.requireActual('@jupyterlab/apputils');

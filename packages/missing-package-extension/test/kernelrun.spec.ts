@@ -2,7 +2,7 @@
 // Distributed under the terms of the Modified BSD License.
 
 import type { Kernel } from '@jupyterlab/services';
-import { runSnippet } from '../src/kernelrun';
+import { runSnippet } from '../src/kernel/kernelrun';
 import type { Reply } from './fakekernel';
 import { fakeKernel } from './fakekernel';
 

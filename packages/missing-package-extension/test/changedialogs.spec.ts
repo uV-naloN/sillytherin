@@ -7,7 +7,7 @@ import {
   askVersion,
   confirmEssential,
   confirmRemove
-} from '../src/changedialogs';
+} from '../src/panel/changedialogs';
 
 const trans = nullTranslator.load('jupyterlab');
 

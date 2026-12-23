@@ -7,8 +7,11 @@ import { NotebookActions } from '@jupyterlab/notebook';
 import { nullTranslator } from '@jupyterlab/translation';
 import { Signal } from '@lumino/signaling';
 import { InstallEvents } from '../src/events';
-import { addCode, changeCode, listCode, removeCode } from '../src/kernelcode';
-import { PackagesModel } from '../src/packagesmodel';
+import { addCode } from '../src/kernel/addcode';
+import { changeCode } from '../src/kernel/changecode';
+import { listCode } from '../src/kernel/listcode';
+import { removeCode } from '../src/kernel/removecode';
+import { PackagesModel } from '../src/panel/packagesmodel';
 import type { Reply } from './fakekernel';
 import { fakeKernel } from './fakekernel';
 

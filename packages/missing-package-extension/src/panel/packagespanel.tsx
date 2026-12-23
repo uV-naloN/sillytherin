@@ -14,10 +14,10 @@ import {
 } from '@jupyterlab/ui-components';
 import * as React from 'react';
 import { askVersion, confirmEssential, confirmRemove } from './changedialogs';
-import type { IPackage } from './kernelcode';
+import type { IPackage } from '../kernel/listcode';
 import type { PackagesModel } from './packagesmodel';
-import type { IPackageSpec } from './packagespec';
-import { canonicalName, parseSpec } from './packagespec';
+import type { IPackageSpec } from '../kernel/packagespec';
+import { canonicalName, parseSpec } from '../kernel/packagespec';
 
 /**
  * The list of the current notebook's packages.

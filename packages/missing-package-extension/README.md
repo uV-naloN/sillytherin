@@ -2,7 +2,7 @@
 
 Installs a missing package when a notebook cell imports it, for notebooks that run in a virtual environment.
 
-Only the names in `RECOGNISED` (`src/packagenames.ts`) are installed. The check and the install run in the notebook's own kernel.
+Only the names in `RECOGNISED` (`src/autoinstall/packagenames.ts`) are installed. The check and the install run in the notebook's own kernel.
 
 After a successful install the cell runs again by itself. If that run fails on another recognised package, it is installed too, up to 3 reruns in total. Any other error, or a failed install, ends it.
 
@@ -13,6 +13,21 @@ The cell cannot be edited while this happens. Stop (interrupt) or restarting the
 Another extension that ran a cell can wait for the outcome with the `missing-package:wait` command, given `widgetId` (the notebook panel) and `cellId`. It resolves `'gaveUp'` when the installer gave up on a missing package: the install failed, the kernel is not in a venv, or the reruns ran out. It resolves `'notRerun'` when a package was installed for a run that must not repeat, and `'none'` otherwise. It never starts an install.
 
 A cell whose run must not repeat is marked first with the `missing-package:install-only` command, given `widgetId`, `cellId` and `on: true`. The next run of that cell installs a missing package but does not run it again. Pass `on: false` after the run to remove a mark that no run took.
+
+## Source layout
+
+| In `src/`         | Purpose                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| `index.ts`        | The two plugins: what starts them and the commands they add                                           |
+| `autoinstall/`    | Install a missing package after a cell fails, then rerun the cell                                     |
+| `panel/`          | The Packages sidebar: the installed list, and adding, changing and removing a package                 |
+| `pypi/`           | The Browse PyPI tab: the name list, search and package details                                        |
+| `kernel/`         | The Python that runs in the notebook's kernel, one file per action, each with the parser of its reply |
+| `events.ts`       | Tells the panel that an automatic install ran                                                         |
+| `toasts.ts`       | The messages that both plugins show                                                                   |
+| `recognised.json` | Import names and the packages that provide them; the agent reads this file too, so its path is fixed  |
+
+`autoinstall/` and `panel/` both use `kernel/` and never each other. `kernel/python.ts` holds the Python that several actions share.
 
 ## Packages panel
 

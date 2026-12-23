@@ -1,7 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import recognised from './recognised.json';
+import recognised from '../recognised.json';
 
 /**
  * An import name that may be installed, and the PyPI package that provides it.

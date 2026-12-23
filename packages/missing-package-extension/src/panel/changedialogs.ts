@@ -4,7 +4,7 @@
 import { Dialog, showDialog } from '@jupyterlab/apputils';
 import type { TranslationBundle } from '@jupyterlab/translation';
 import { Widget } from '@lumino/widgets';
-import type { IPackage } from './kernelcode';
+import type { IPackage } from '../kernel/listcode';
 
 function warning(item: IPackage, trans: TranslationBundle): string {
   return trans.__(

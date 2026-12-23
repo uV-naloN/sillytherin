@@ -5,21 +5,16 @@ import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { addCode, parseAdd } from '../src/kernel/addcode';
+import { changeCode, parseChange } from '../src/kernel/changecode';
 import {
-  addCode,
-  changeCode,
   checkCode,
   installCode,
-  listCode,
-  MAX_PACKAGES,
-  parseAdd,
-  parseChange,
   parseCheck,
-  parseInstall,
-  parseList,
-  parseRemove,
-  removeCode
-} from '../src/kernelcode';
+  parseInstall
+} from '../src/kernel/installcode';
+import { listCode, MAX_PACKAGES, parseList } from '../src/kernel/listcode';
+import { parseRemove, removeCode } from '../src/kernel/removecode';
 
 jest.setTimeout(180000);
 

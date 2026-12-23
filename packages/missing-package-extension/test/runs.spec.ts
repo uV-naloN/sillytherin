@@ -7,11 +7,10 @@ import {
   interruptedPanel,
   markInstallOnly,
   runAllPanel,
-  RunLog,
   startHandling,
-  type Verdict,
   waitForInstall
-} from '../src/runs';
+} from '../src/autoinstall/runcommands';
+import { RunLog, type Verdict } from '../src/autoinstall/runs';
 
 function fakeCell(source = 'import seaborn') {
   const cell = {

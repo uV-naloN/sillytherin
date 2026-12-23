@@ -10,8 +10,8 @@ import {
 } from '@jupyterlab/testing';
 import { VDomModel } from '@jupyterlab/ui-components';
 import { Widget } from '@lumino/widgets';
-import type { PackagesModel, PackagesState } from '../src/packagesmodel';
-import { PackagesPanel } from '../src/packagespanel';
+import type { PackagesModel, PackagesState } from '../src/panel/packagesmodel';
+import { PackagesPanel } from '../src/panel/packagespanel';
 
 class FakeModel extends VDomModel {
   state: PackagesState = { kind: 'noNotebook' };

@@ -1,7 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { canonicalName, parseSpec } from '../src/packagespec';
+import { canonicalName, parseSpec } from '../src/kernel/packagespec';
 
 function names(values: string[]) {
   return values.map(value => parseSpec(value, ''));

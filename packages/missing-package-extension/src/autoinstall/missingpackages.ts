@@ -6,13 +6,18 @@ import type { Cell } from '@jupyterlab/cells';
 import type { INotebookTracker, NotebookPanel } from '@jupyterlab/notebook';
 import type { Kernel } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
-import { checkCode, installCode, parseCheck, parseInstall } from './kernelcode';
-import { runSnippet } from './kernelrun';
-import type { InstallEvents } from './events';
+import {
+  checkCode,
+  installCode,
+  parseCheck,
+  parseInstall
+} from '../kernel/installcode';
+import { runSnippet } from '../kernel/kernelrun';
+import type { InstallEvents } from '../events';
 import { type IRecognisedImport, recognisedImport } from './packagenames';
 import { continueRun, MAX_RERUNS, rerunCell } from './rerun';
 import type { IExecutedArgs, IRun, RunLog, Verdict } from './runs';
-import { detailsAction, showToast } from './toasts';
+import { detailsAction, showToast } from '../toasts';
 
 /**
  * What the installer needs from JupyterLab.

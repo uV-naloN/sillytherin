@@ -5,18 +5,18 @@ import { framePromise } from '@jupyterlab/testing';
 import { VDomModel } from '@jupyterlab/ui-components';
 import { Signal } from '@lumino/signaling';
 import { Widget } from '@lumino/widgets';
-import type { PackagesModel } from '../src/packagesmodel';
-import { PackagesPanel } from '../src/packagespanel';
-import type { IInstallView } from '../src/packagesmodel';
-import type { IInstaller } from '../src/pypibrowser';
-import { PyPIBrowser } from '../src/pypibrowser';
-import { PyPIModel } from '../src/pypimodel';
+import type { PackagesModel } from '../src/panel/packagesmodel';
+import { PackagesPanel } from '../src/panel/packagespanel';
+import type { IInstallView } from '../src/panel/packagesmodel';
+import type { IInstaller } from '../src/pypi/pypibrowser';
+import { PyPIBrowser } from '../src/pypi/pypibrowser';
+import { PyPIModel } from '../src/pypi/pypimodel';
 import type {
   FetchDetails,
   FetchNamesPage,
   FetchSearchPage,
   INamesPage
-} from '../src/pypirequest';
+} from '../src/pypi/pypirequest';
 
 const FIRST: INamesPage = { names: ['a', 'b'], next: 'b' };
 const LAST: INamesPage = { names: ['c'], next: null };
