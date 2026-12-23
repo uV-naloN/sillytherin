@@ -12,6 +12,15 @@
       "path": "../cells"
     },
     {
+      "path": "../docmanager"
+    },
+    {
+      "path": "../docregistry"
+    },
+    {
+      "path": "../fileeditor"
+    },
+    {
       "path": "../nbformat"
     },
     {

@@ -43,6 +43,7 @@ APPROVAL_TIMEOUT_SECONDS = 120
 
 RUN_CHOICE = Choice("run", "Run")
 SKIP_CHOICE = Choice("skip", "Skip")
+READ_CHOICE = Choice("read", "Read")
 DELETE_CHOICE = Choice("delete", "Delete")
 KEEP_CHOICE = Choice("keep", "Keep")
 DOWNLOAD_CHOICE = Choice("download", "Download")
@@ -52,6 +53,7 @@ REPLACE_CHOICE = Choice("replace", "Replace")
 CANCEL_CHOICE = Choice("cancel", "Cancel")
 
 RUN_OR_SKIP = (RUN_CHOICE, SKIP_CHOICE)
+READ_OR_SKIP = (READ_CHOICE, SKIP_CHOICE)
 DELETE_OR_KEEP = (DELETE_CHOICE, KEEP_CHOICE)
 DOWNLOAD_OR_SKIP = (DOWNLOAD_CHOICE, SKIP_CHOICE)
 DOWNLOAD_AGAIN_OR_SKIP = (DOWNLOAD_AGAIN_CHOICE, SKIP_CHOICE)

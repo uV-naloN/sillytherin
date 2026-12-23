@@ -9,6 +9,8 @@ import type {
   JupyterFrontEndPlugin
 } from '@jupyterlab/application';
 import { ICommandPalette, IThemeManager } from '@jupyterlab/apputils';
+import { IDocumentManager } from '@jupyterlab/docmanager';
+import { IEditorTracker } from '@jupyterlab/fileeditor';
 import { INotebookTracker } from '@jupyterlab/notebook';
 import { ISettingRegistry } from '@jupyterlab/settingregistry';
 import { ITranslator } from '@jupyterlab/translation';
@@ -23,7 +25,13 @@ const plugin: JupyterFrontEndPlugin<void> = {
   id: '@jupyterlab/agent-window-extension:plugin',
   description: 'Adds a floating window that talks to the SillyTherin agent.',
   requires: [ISettingRegistry, ITranslator],
-  optional: [ICommandPalette, INotebookTracker, IThemeManager],
+  optional: [
+    ICommandPalette,
+    INotebookTracker,
+    IThemeManager,
+    IDocumentManager,
+    IEditorTracker
+  ],
   autoStart: true,
   activate: (
     app: JupyterFrontEnd,
@@ -31,7 +39,9 @@ const plugin: JupyterFrontEndPlugin<void> = {
     translator: ITranslator,
     palette: ICommandPalette | null,
     notebooks: INotebookTracker | null,
-    themes: IThemeManager | null
+    themes: IThemeManager | null,
+    documents: IDocumentManager | null,
+    editors: IEditorTracker | null
   ) => {
     const trans = translator.load('jupyterlab');
     if (themes) {
@@ -51,6 +61,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
       .then(async setting => {
         const { AgentWindow } = await import('./window');
         const { NotebookBridge } = await import('./notebookbridge');
+        const { FileBridge } = await import('./filebridge');
         const agent = new AgentWindow(
           trans,
           notebooks ? new NotebookBridge(notebooks, app.commands) : undefined,
@@ -62,6 +73,9 @@ const plugin: JupyterFrontEndPlugin<void> = {
                     dark ? 'SillyTherin Dark' : 'SillyTherin Light'
                   )
               }
+            : undefined,
+          documents && editors
+            ? new FileBridge(app.shell, documents, editors)
             : undefined
         );
         const apply = () => {

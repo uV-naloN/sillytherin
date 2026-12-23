@@ -5,7 +5,8 @@ import type { TranslationBundle } from '@jupyterlab/translation';
 import { ActivityGroup } from './activity';
 import { AgentClient } from './client';
 import { showDownloadNotice } from './downloadtoasts';
-import type { NotebookBridge } from './notebookbridge';
+import { type FileBridge, isFileRequest } from './filebridge';
+import type { INotebookAnswer, NotebookBridge } from './notebookbridge';
 import { replay, setShown } from './motion';
 import { ModelPicker } from './modelpicker';
 import { HistorySheet, SettingsSheet } from './panels';
@@ -127,7 +128,8 @@ export class AgentWindow {
   constructor(
     private _trans: TranslationBundle,
     private _notebooks?: NotebookBridge,
-    private _theme?: { isDark: () => boolean; set: (dark: boolean) => void }
+    private _theme?: { isDark: () => boolean; set: (dark: boolean) => void },
+    private _files?: FileBridge
   ) {
     this._client = new AgentClient(
       e => this._handle(e),
@@ -622,16 +624,18 @@ export class AgentWindow {
   }
 
   private async _answerNotebook(event: IServerEvent): Promise<void> {
-    const answer = this._notebooks
-      ? await this._notebooks.handle({
-          op: event.op ?? '',
-          args: event.args ?? {}
-        })
+    const op = event.op ?? '';
+    const forFile = isFileRequest(op);
+    const bridge = forFile ? this._files : this._notebooks;
+    const answer: INotebookAnswer = bridge
+      ? await bridge.handle({ op, args: event.args ?? {} })
       : {
           ok: false,
-          error: this._trans.__(
-            'This JupyterLab cannot open notebooks for the agent.'
-          )
+          error: forFile
+            ? this._trans.__('This JupyterLab cannot read files for the agent.')
+            : this._trans.__(
+                'This JupyterLab cannot open notebooks for the agent.'
+              )
         };
     this._client.send({
       type: 'notebook.result',

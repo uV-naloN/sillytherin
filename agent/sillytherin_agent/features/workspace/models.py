@@ -47,3 +47,30 @@ class WorkspaceFile:
         None  # the file's total lines, known only when the scan reached its end
     )
     ran_past_end: bool = False  # the range asked for lines the file does not have
+
+
+@dataclass(frozen=True)
+class FocusedTab:
+    """What JupyterLab says about the tab in front; never holds content."""
+
+    state: str  # none, not_a_file, notebook, not_text, preview or text
+    path: str  # as the page reported it, not checked yet; "" without a document
+    other_drive: bool  # the file is not on JupyterLab's own drive
+    last_file: str  # the last document tab still open, not checked yet; "" without one
+
+
+@dataclass(frozen=True)
+class FocusedFile:
+    """The live text of the file in front, as the user sees it."""
+
+    root_label: str
+    path: str  # the normalised relative path, never the host path
+    size_bytes: int  # of the whole text in the tab, not of the file on disk
+    lines: int
+    content: str
+    unsaved: bool  # the tab holds typing that is not on disk yet
+    file_lines: int  # lines of the whole text in the tab
+    truncated: bool = False
+    bytes_read: int = 0  # bytes of the shown part; 0 unless truncated
+    start_line: int | None = None  # first line shown; None when no range was asked
+    ran_past_end: bool = False  # the range asked for lines the file does not have

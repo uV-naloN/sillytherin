@@ -1,10 +1,12 @@
 """Find the workspace root, list one of its folders and read one of its files; the only file-system access of this feature."""
 
+import asyncio
 import os
 import stat
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from sillytherin_agent.features.projects import service as project_service
 from sillytherin_agent.features.projects.constants import FILES_DIR
@@ -12,6 +14,8 @@ from sillytherin_agent.features.workspace.constants import (
     ITEMS_COUNT_MAX,
     LAB_ROOT_LABEL,
     LIST_MAX_ENTRIES,
+    PAGE_TEXT_MAX_BYTES,
+    PATH_MAX_CHARS,
     PROJECT_ROOT_LABEL,
     READ_MAX_BYTES,
     SCAN_CHUNK_BYTES,
@@ -19,21 +23,32 @@ from sillytherin_agent.features.workspace.constants import (
     TEXT_SNIFF_BYTES,
 )
 from sillytherin_agent.features.workspace.models import (
+    FocusedFile,
+    FocusedTab,
     WorkspaceEntry,
     WorkspaceFile,
     WorkspaceListing,
     WorkspaceRoot,
 )
 from sillytherin_agent.features.workspace.rules import (
+    bad_page_answer_error,
     check_range,
     check_relative,
+    count_lines,
+    cut_page_text,
     decode_prefix,
     decode_text,
     file_type,
+    focused_state_error,
+    hidden_declined_error,
+    is_hidden,
     is_inside,
     looks_like_text,
     matches_pattern,
+    no_folder_error,
+    no_page_error,
     not_found_file_error,
+    not_on_disk_error,
     not_text_error,
     outside_error,
     past_end_error,
@@ -43,6 +58,74 @@ from sillytherin_agent.features.workspace.rules import (
     unreadable_file_error,
 )
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
+
+PageCall = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+ApproveHidden = Callable[
+    [str], Awaitable[bool]
+]  # asks the user before the hidden file at this path is read
+
+TAB_STATES = frozenset(
+    {"none", "not_a_file", "notebook", "not_text", "preview", "text"}
+)
+
+
+class PageFiles:
+    """The tab in front in the user's JupyterLab; `call` carries each request to the page."""
+
+    def __init__(self, call: PageCall) -> None:
+        self._call = call
+
+    async def focused(self) -> FocusedTab:
+        """Which tab is in front, without its content."""
+        answer = await self._call("focused_file", {})
+        state = answer.get("state")
+        path = answer.get("path")
+        other_drive = answer.get("other_drive")
+        last_file = answer.get("last_file")
+        if (
+            not isinstance(state, str)
+            or state not in TAB_STATES
+            or not isinstance(path, str)
+            or not isinstance(other_drive, bool)
+            or not isinstance(last_file, str)
+            or max(len(path), len(last_file)) > PATH_MAX_CHARS
+        ):
+            raise bad_page_answer_error()
+        return FocusedTab(state, path, other_drive, last_file)
+
+    async def text(
+        self, path: str, max_bytes: int, start: int, end: int | None
+    ) -> dict[str, Any]:
+        """The live text of `path`, or a refusal when another tab is in front by now."""
+        answer = await self._call(
+            "focused_file_text",
+            {
+                "path": path,
+                "max_bytes": max_bytes,
+                "start_line": start,
+                "end_line": end,
+            },
+        )
+        if answer.get("state") == "moved":
+            raise focused_state_error("moved")
+        if (
+            answer.get("state") != "text"
+            or not all(isinstance(answer.get(key), str) for key in ("path", "content"))
+            or not all(
+                _is_count(answer.get(key)) for key in ("size_bytes", "file_lines")
+            )
+            or not all(
+                isinstance(answer.get(key), bool) for key in ("truncated", "unsaved")
+            )
+        ):
+            raise bad_page_answer_error()
+        if answer["path"] != path:
+            raise focused_state_error("moved")
+        return answer
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 class WorkspaceFiles:
@@ -67,16 +150,96 @@ class WorkspaceFiles:
         folder = project_service.project_dir(project_id, self._workspaces_dir)
         return WorkspaceRoot(folder / FILES_DIR, PROJECT_ROOT_LABEL)
 
-    def list_folder(
-        self, project_id: str, path: str = "", pattern: str = ""
-    ) -> WorkspaceListing:
-        """One folder, one level deep, names matching pattern, sorted, at most LIST_MAX_ENTRIES."""
+    def _resolve(self, project_id: str, path: str) -> "_ResolvedPath":
+        """A relative path with its real location; refused when that is outside the root."""
         root = self.root_for(project_id)
         relative = check_relative(path)
         root_real = os.path.realpath(root.path)
         target_real = os.path.realpath(os.path.join(root_real, relative))
         if not is_inside(root_real, target_real):
             raise outside_error()
+        return _ResolvedPath(root, relative, root_real, target_real)
+
+    def locate_open_file(self, project_id: str, path: str) -> str:
+        """The normalised path of a file open in JupyterLab, or a refusal; reads nothing."""
+        return self._locate(project_id, path).relative
+
+    def _locate(self, project_id: str, path: str) -> "_ResolvedPath":
+        if self._lab_dir is None:
+            raise no_folder_error()
+        found = self._resolve(project_id, path)
+        if not os.path.isfile(found.target_real):
+            raise not_on_disk_error()
+        return found
+
+    def _nameable(self, project_id: str, last_file: str) -> str:
+        """The last file's path, or "" when it may not be named or is gone."""
+        if not last_file:
+            return ""
+        try:
+            return self.locate_open_file(project_id, last_file)
+        except WorkspaceError:
+            return ""
+
+    async def read_focused(
+        self,
+        project_id: str,
+        page: PageFiles | None,
+        approve_hidden: ApproveHidden,
+        start_line: int | None = None,
+        end_line: int | None = None,
+    ) -> FocusedFile:
+        """The live text of the file in front; its path is checked before the text is requested."""
+        start, end = check_range(start_line, end_line)
+        ranged = start_line is not None or end_line is not None
+        if page is None:
+            raise no_page_error()
+        tab = await page.focused()
+        if tab.state == "not_a_file":
+            last_file = await asyncio.to_thread(
+                self._nameable, project_id, tab.last_file
+            )
+            raise focused_state_error(tab.state, last_file)
+        if tab.state not in ("text", "not_text"):
+            raise focused_state_error(tab.state)
+        if tab.other_drive:
+            raise outside_error()
+        found = await asyncio.to_thread(self._locate, project_id, tab.path)
+        if tab.state == "not_text":
+            raise not_text_error(os.path.basename(found.relative))
+        real = os.path.relpath(found.target_real, found.root_real)
+        if (is_hidden(found.relative) or is_hidden(real)) and not await approve_hidden(
+            found.relative
+        ):
+            raise hidden_declined_error()
+        limit = min(self._read_max_bytes, PAGE_TEXT_MAX_BYTES)
+        answer = await page.text(tab.path, limit, start, end)
+        file_lines = answer["file_lines"]
+        if ranged and start > file_lines:
+            raise past_end_error(start, file_lines)
+        content, kept_bytes = cut_page_text(answer["content"], limit)
+        truncated = answer["truncated"] or len(content) < len(answer["content"])
+        return FocusedFile(
+            root_label=found.root.label,
+            path=found.relative,
+            size_bytes=answer["size_bytes"],
+            lines=count_lines(content),
+            content=content,
+            unsaved=answer["unsaved"],
+            file_lines=file_lines,
+            truncated=truncated,
+            bytes_read=kept_bytes if truncated else 0,
+            start_line=start if ranged else None,
+            ran_past_end=not truncated and end is not None and end > file_lines,
+        )
+
+    def list_folder(
+        self, project_id: str, path: str = "", pattern: str = ""
+    ) -> WorkspaceListing:
+        """One folder, one level deep, names matching pattern, sorted, at most LIST_MAX_ENTRIES."""
+        resolved = self._resolve(project_id, path)
+        root, relative = resolved.root, resolved.relative
+        root_real, target_real = resolved.root_real, resolved.target_real
         if not os.path.isdir(target_real):
             message = (
                 "That path is a file, not a folder."
@@ -115,12 +278,9 @@ class WorkspaceFiles:
         end_line: int | None = None,
     ) -> WorkspaceFile | WorkspaceListing:
         """One file as text, cut from its start when over the limit, or the listing when the path is a folder; a line range reads only that part."""
-        root = self.root_for(project_id)
-        relative = check_relative(path)
-        root_real = os.path.realpath(root.path)
-        target_real = os.path.realpath(os.path.join(root_real, relative))
-        if not is_inside(root_real, target_real):
-            raise outside_error()
+        resolved = self._resolve(project_id, path)
+        root, relative = resolved.root, resolved.relative
+        target_real = resolved.target_real
         start, end = check_range(start_line, end_line)
         ranged = start_line is not None or end_line is not None
         if os.path.isdir(target_real):
@@ -163,9 +323,7 @@ class WorkspaceFiles:
                 raise not_text_error(os.path.basename(target_real))
             content, bytes_read = text, 0
             size = max(facts.st_size, found.bytes_seen) if found else len(data)
-        lines = content.count("\n") + (
-            1 if content and not content.endswith("\n") else 0
-        )
+        lines = count_lines(content)
         return WorkspaceFile(
             root.label,
             relative,
@@ -178,6 +336,14 @@ class WorkspaceFiles:
             found.file_lines if found else None,
             found.ran_past_end if found else False,
         )
+
+
+@dataclass(frozen=True)
+class _ResolvedPath:
+    root: WorkspaceRoot
+    relative: str  # the normalised path, "" for the top
+    root_real: str
+    target_real: str  # after following shortcuts; inside root_real
 
 
 @dataclass(frozen=True)

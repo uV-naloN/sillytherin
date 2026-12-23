@@ -54,6 +54,7 @@ from sillytherin_agent.features.web.tools import (
     web_search,
 )
 from sillytherin_agent.features.workspace.tools import list as workspace_list
+from sillytherin_agent.features.workspace.tools import open_file
 from sillytherin_agent.features.workspace.tools import read as workspace_read
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 from tests.conftest import FakeDatasetService, FakeKernels, override_config
@@ -113,6 +114,7 @@ TOOL_CASES = (
         workspace_read.workspace_read,
         {"path": "src/main.py", "start_line": None, "end_line": None},
     ),
+    (open_file.open_file_read, {"start_line": 2, "end_line": None}),
 )
 PRIVATE_MARKER = "private-native-value"
 PROJECT = "project-a"
