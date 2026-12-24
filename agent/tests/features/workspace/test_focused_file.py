@@ -230,7 +230,7 @@ def test_step_line_mentions_unsaved_changes(service):
 
 
 def test_offered_with_the_notebook_switch():
-    assert chosen_tools({"notebook": True})[-1].name == "open_file_read"
+    assert chosen_tools({"notebook": True})[-2].name == "open_file_read"
 
 
 def test_bound_service_is_used():

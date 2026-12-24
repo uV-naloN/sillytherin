@@ -13,7 +13,7 @@ def _tab(given: str | dict) -> dict:
 class FakePage:
     """Answers the page requests like JupyterLab and records them.
 
-    `open` lists the tabs that match a name, as paths or as fields; `tab` and `text` override single fields, and
+    `open` lists the tabs that match a name, as paths or as fields; `tab`, `text` and `edited` override single fields, and
     `found` the whole answer to find_open_file.
     """
 
@@ -25,11 +25,13 @@ class FakePage:
         text=None,
         open=(),
         found=None,
+        edited=None,
     ):
         self.calls: list[tuple[str, dict]] = []
         self.files = PageFiles(self._call)
         self._path, self._content = path, content
         self._tab, self._text = tab or {}, text or {}
+        self._edited = edited or {}
         self._open = [_tab(each) for each in open]
         self._found = {"tabs": self._open} if found is None else found
 
@@ -41,6 +43,12 @@ class FakePage:
     def text_request(self) -> dict:
         """What the page was asked in the one request for the text."""
         (args,) = [args for op, args in self.calls if op == "focused_file_text"]
+        return args
+
+    @property
+    def edit_request(self) -> dict:
+        """What the page was asked in the one request for a change."""
+        (args,) = [args for op, args in self.calls if op == "edit_open_file"]
         return args
 
     async def _call(self, op, args):
@@ -58,6 +66,14 @@ class FakePage:
                 "other_drive": False,
                 "last_file": self._path,
             } | self._tab
+        if op == "edit_open_file":
+            return {
+                "state": "edited",
+                "path": args["path"],
+                "replaced": 1,
+                "line": 1,
+                "unsaved": True,
+            } | self._edited
         rows = self._content.splitlines(keepends=True)
         return {
             "state": "text",

@@ -53,8 +53,8 @@ from sillytherin_agent.features.web.tools import (
     read_page,
     web_search,
 )
+from sillytherin_agent.features.workspace.tools import edit_file, open_file
 from sillytherin_agent.features.workspace.tools import list as workspace_list
-from sillytherin_agent.features.workspace.tools import open_file
 from sillytherin_agent.features.workspace.tools import read as workspace_read
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 from tests.conftest import FakeDatasetService, FakeKernels, override_config
@@ -117,6 +117,15 @@ TOOL_CASES = (
     (
         open_file.open_file_read,
         {"path": "config.yaml", "start_line": 2, "end_line": None},
+    ),
+    (
+        edit_file.open_file_edit,
+        {
+            "path": "config.yaml",
+            "old_text": "lr: 0.1",
+            "new_text": "lr: 0.01",
+            "replace_all": False,
+        },
     ),
 )
 PRIVATE_MARKER = "private-native-value"

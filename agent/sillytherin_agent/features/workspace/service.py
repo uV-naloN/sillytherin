@@ -25,6 +25,7 @@ from sillytherin_agent.features.workspace.constants import (
     TEXT_SNIFF_BYTES,
 )
 from sillytherin_agent.features.workspace.models import (
+    FileEdit,
     FocusedFile,
     FocusedTab,
     OpenTab,
@@ -42,6 +43,8 @@ from sillytherin_agent.features.workspace.rules import (
     cut_page_text,
     decode_prefix,
     decode_text,
+    edit_declined_error,
+    edit_state_error,
     file_type,
     focused_state_error,
     hidden_not_opened_error,
@@ -52,7 +55,9 @@ from sillytherin_agent.features.workspace.rules import (
     matches_pattern,
     no_folder_error,
     no_page_error,
+    not_editable_error,
     not_found_file_error,
+    not_in_editor_error,
     not_on_disk_error,
     not_open_error,
     not_text_error,
@@ -60,6 +65,7 @@ from sillytherin_agent.features.workspace.rules import (
     past_end_error,
     preview_error,
     read_declined_error,
+    same_text_error,
     several_open_error,
     special_error,
     too_big_to_open_error,
@@ -72,12 +78,15 @@ from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 PageCall = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 ApproveHidden = Callable[
     [str], Awaitable[bool]
-]  # asks the user before the hidden or sensitive file at this path is read
+]  # asks the user before the hidden or sensitive file at this path is read or changed
 
 TAB_STATES = frozenset(
     {"none", "not_a_file", "notebook", "not_text", "preview", "text"}
 )
 OPEN_TAB_STATES = TAB_STATES - {"none", "not_a_file"}
+EDIT_REFUSALS = ("closed", "read_only", "not_found", "several", "too_big")
+# why a closed file is not opened in a tab, for a read or for an edit
+NEVER_OPENED = frozenset({"hidden_not_opened", "too_big_to_open"})
 
 
 class PageFiles:
@@ -156,6 +165,38 @@ class PageFiles:
         if answer["path"] != path:
             raise focused_state_error("moved")
         return answer
+
+    async def edit(
+        self, path: str, old_text: str, new_text: str, replace_all: bool
+    ) -> tuple[int, int, bool]:
+        """Replace the text in the open tab of `path`: places changed, first changed line, unsaved."""
+        answer = await self._call(
+            "edit_open_file",
+            {
+                "path": path,
+                "old_text": old_text,
+                "new_text": new_text,
+                "replace_all": replace_all,
+            },
+        )
+        state = answer.get("state")
+        if state in EDIT_REFUSALS:
+            places = answer.get("places", 0)
+            if state == "several" and not (_is_count(places) and places > 1):
+                raise bad_page_answer_error()
+            raise edit_state_error(state, places, empty_old=not old_text)
+        replaced, line, unsaved = (
+            answer.get(key) for key in ("replaced", "line", "unsaved")
+        )
+        if (
+            state != "edited"
+            or answer.get("path") != path
+            or not (_is_count(replaced) and replaced)
+            or not (_is_count(line) and line)
+            or not isinstance(unsaved, bool)
+        ):
+            raise bad_page_answer_error()
+        return replaced, line, unsaved
 
 
 def _open_tab(tab: object) -> OpenTab:
@@ -281,6 +322,15 @@ class WorkspaceFiles:
         if size > OPEN_MAX_BYTES:
             raise too_big_to_open_error()
 
+    def _check_openable(self, found: "_ResolvedPath") -> None:
+        """Refuse an edit for good when a read would not open the closed file either."""
+        try:
+            self._check_closed(found)
+        except WorkspaceError as error:
+            if (error.details or {}).get("reason") in NEVER_OPENED:
+                raise not_editable_error() from error
+            raise
+
     def needs_approval(self, project_id: str, path: str) -> str | None:
         """Why to ask the user before reading, "hidden" or "sensitive"; None for a folder, a missing or an ordinary file."""
         found = self._resolve(project_id, path)
@@ -309,6 +359,26 @@ class WorkspaceFiles:
             raise outside_error()
         return tab
 
+    async def _locate_text(
+        self, project_id: str, tab: FocusedTab | OpenTab
+    ) -> "_ResolvedPath":
+        """Where the tab's file is on disk; refused when it is gone, outside or not text."""
+        found = await asyncio.to_thread(self._locate, project_id, tab.path)
+        if tab.state == "not_text":
+            raise not_text_error(os.path.basename(found.relative))
+        return found
+
+    async def _find_named(
+        self, project_id: str, page: PageFiles, path: str
+    ) -> tuple[OpenTab, bool, "_ResolvedPath"]:
+        """The one text file `path` means, whether an editor has it open, and where it is; or a refusal."""
+        if self._lab_dir is None:
+            raise no_folder_error()
+        tab, in_editor = await self._choose_open(project_id, page, path)
+        if tab.state == "notebook":
+            raise background_tab_error()
+        return tab, in_editor, await self._locate_text(project_id, tab)
+
     async def read_focused(
         self,
         project_id: str,
@@ -326,17 +396,11 @@ class WorkspaceFiles:
         if path is None:
             tab: FocusedTab | OpenTab = await self._in_front(project_id, page)
             in_editor = True
+            found = await self._locate_text(project_id, tab)
+            if tab.state == "preview":
+                raise preview_error(found.relative)
         else:
-            if self._lab_dir is None:
-                raise no_folder_error()
-            tab, in_editor = await self._choose_open(project_id, page, path)
-            if tab.state == "notebook":
-                raise background_tab_error()
-        found = await asyncio.to_thread(self._locate, project_id, tab.path)
-        if tab.state == "not_text":
-            raise not_text_error(os.path.basename(found.relative))
-        if path is None and tab.state == "preview":
-            raise preview_error(found.relative)
+            tab, in_editor, found = await self._find_named(project_id, page, path)
         if not in_editor:
             await asyncio.to_thread(self._check_closed, found)
         risk = _read_risk(found)
@@ -369,6 +433,37 @@ class WorkspaceFiles:
             start_line=start if ranged else None,
             ran_past_end=not truncated and end is not None and end > file_lines,
         )
+
+    async def edit_open(
+        self,
+        project_id: str,
+        page: PageFiles | None,
+        approve_edit: ApproveHidden,
+        path: str,
+        old_text: str,
+        new_text: str,
+        replace_all: bool = False,
+    ) -> FileEdit:
+        """Change text in an open file; checked, and approved when hidden or sensitive, before the page is asked."""
+        # JupyterLab keeps \n in the tab and restores the file's own line endings on save
+        old_text, new_text = (
+            text.replace("\r\n", "\n") for text in (old_text, new_text)
+        )
+        if old_text == new_text:
+            raise same_text_error()
+        if page is None:
+            raise no_page_error()
+        tab, in_editor, found = await self._find_named(project_id, page, path)
+        if not in_editor:
+            await asyncio.to_thread(self._check_openable, found)
+            raise not_in_editor_error()
+        risk = _read_risk(found)
+        if risk and not await approve_edit(found.relative):
+            raise edit_declined_error(risk)
+        replaced, line, unsaved = await page.edit(
+            tab.path, old_text, new_text, replace_all
+        )
+        return FileEdit(found.root.label, found.relative, replaced, line, unsaved)
 
     def list_folder(
         self, project_id: str, path: str = "", pattern: str = ""

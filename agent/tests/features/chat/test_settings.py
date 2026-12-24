@@ -90,6 +90,7 @@ def test_each_switch_adds_its_own_tools():
         "workspace_list",
         "workspace_read",
         "open_file_read",
+        "open_file_edit",
     ]
     assert names({"notebook": True}) == notebook
     assert (

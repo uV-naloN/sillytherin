@@ -155,6 +155,20 @@ class FakeWorkspace:
 
         return FocusedFile(".", "config.yaml", 0, 0, "", False, 0)
 
+    async def edit_open(
+        self,
+        project_id,
+        page,
+        approve_edit,
+        path,
+        old_text,
+        new_text,
+        replace_all=False,
+    ):
+        from sillytherin_agent.features.workspace.models import FileEdit
+
+        return FileEdit(".", path, 1, 1, True)
+
     def needs_approval(self, project_id, path):
         return None
 

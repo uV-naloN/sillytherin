@@ -161,3 +161,80 @@ def test_missing_file_opens_nothing(client, model, tmp_path):
         events = events_until(tab, "reply.ended")
     assert "notebook.request" not in [event["type"] for event in events]
     assert "NOT_FOUND" in json.dumps(model.requests[1]["messages"])
+
+
+# ---- A change to an open file · integration
+
+
+def script_edit(model, path: str) -> None:
+    arguments = {"path": path, "old_text": "8080", "new_text": "9090"}
+    model.scripts[0] = [tool_call_chunk("open_file_edit", arguments)]
+
+
+def ask_for_edit(tab) -> None:
+    tab.receive_json()
+    send_message(tab, "use port 9090")
+
+
+def edited(path: str) -> dict:
+    return {
+        "state": "edited",
+        "path": path,
+        "replaced": 1,
+        "line": 1,
+        "unsaved": True,
+    }
+
+
+def test_reply_edits_an_open_file(client, model):
+    script_edit(model, "config.yaml")
+    with open_tab(client, page=True) as tab:
+        ask_for_edit(tab)
+        found = answer(tab, {"tabs": [CONFIG_TAB]})
+        events = events_until(tab, "notebook.request")
+        change = events[-1]
+        tab.send_json(
+            {
+                "type": "notebook.result",
+                "request_id": change["request_id"],
+                "ok": True,
+                "result": edited("config.yaml"),
+                "error": "",
+            }
+        )
+        events += events_until(tab, "reply.ended")
+
+    assert (found["op"], change["op"]) == ("find_open_file", "edit_open_file")
+    assert change["args"]["new_text"] == "9090"
+    assert "ask.opened" not in [event["type"] for event in events]
+    assert "open_file_edit" in json.dumps(model.requests[1]["messages"][-1])
+
+
+def test_sensitive_edit_shows_a_card(client, model, tmp_path):
+    (tmp_path / "lab" / "server.pem").write_text("port: 8080\n")
+    script_edit(model, "server.pem")
+    with open_tab(client, page=True) as tab:
+        ask_for_edit(tab)
+        answer(tab, {"tabs": [CONFIG_TAB | {"path": "server.pem"}]})
+        events = events_until(tab, "ask.opened")
+        card = events[-1]
+        tab.send_json(
+            {"type": "ask.answer", "ask_id": card["ask_id"], "choice": "edit"}
+        )
+        change = answer(tab, edited("server.pem"))
+        events_until(tab, "reply.ended")
+
+    assert "notebook.request" not in [event["type"] for event in events]
+    assert "server.pem" in json.dumps(card)
+    assert change["op"] == "edit_open_file"
+
+
+def test_reply_learns_the_text_is_gone(client, model):
+    script_edit(model, "config.yaml")
+    with open_tab(client, page=True) as tab:
+        ask_for_edit(tab)
+        answer(tab, {"tabs": [CONFIG_TAB]})
+        answer(tab, {"state": "not_found"})
+        events_until(tab, "reply.ended")
+
+    assert "text_not_found" in json.dumps(model.requests[1]["messages"])

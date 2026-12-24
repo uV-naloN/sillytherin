@@ -8,8 +8,12 @@ import type { IEditorTracker } from '@jupyterlab/fileeditor';
 import type { Widget } from '@lumino/widgets';
 import type { INotebookAnswer, INotebookRequest } from './notebookbridge';
 
-/** What the agent can ask about files: which one is in front, then its text. */
-export type FileOp = 'focused_file' | 'focused_file_text' | 'find_open_file';
+/** What the agent can ask about files: find one, read its text, change it. */
+export type FileOp =
+  | 'focused_file'
+  | 'focused_file_text'
+  | 'find_open_file'
+  | 'edit_open_file';
 
 /** The tab in front. Never holds content: the agent checks the path first. */
 export interface IFocusedTab {
@@ -63,6 +67,27 @@ export interface INotText {
   state: 'not_text';
 }
 
+/** The change was made in the tab, and not saved. */
+export interface IEdited {
+  state: 'edited';
+  path: string;
+  replaced: number;
+  /** First changed line, counting from 1, after the change. */
+  line: number;
+  unsaved: boolean;
+}
+
+/** Nothing was changed. */
+export interface IEditRefused {
+  state: 'read_only' | 'not_found' | 'too_big';
+}
+
+/** The text to replace is in several places, so nothing was changed. */
+export interface ISeveralPlaces {
+  state: 'several';
+  places: number;
+}
+
 export interface ICutText {
   content: string;
   /** UTF-8 size of the text before the cut. */
@@ -76,6 +101,9 @@ export const ENCODED_MAX_BYTES = 1_000_000;
 /** Most tabs reported for one name. */
 export const OPEN_MATCHES_MAX = 20;
 
+/** Longest text a file may have after a change. */
+export const EDIT_RESULT_MAX_CHARS = 10_485_760;
+
 /** Half of a surrogate pair on its own, which UTF-8 cannot hold. */
 const LONE_SURROGATE = /[\ud800-\udfff]/gu;
 
@@ -84,7 +112,8 @@ export function isFileRequest(op: string): op is FileOp {
   return (
     op === 'focused_file' ||
     op === 'focused_file_text' ||
-    op === 'find_open_file'
+    op === 'find_open_file' ||
+    op === 'edit_open_file'
   );
 }
 
@@ -95,6 +124,28 @@ export function matchesName(
   exact: boolean
 ): boolean {
   return path === name || (!exact && path.endsWith(`/${name}`));
+}
+
+/**
+ * Where `wanted` starts in `text`; places may share characters when
+ * `overlapping`. An empty `wanted` is only found in an empty text.
+ */
+export function findPlaces(
+  text: string,
+  wanted: string,
+  overlapping: boolean
+): number[] {
+  if (wanted === '') {
+    return text === '' ? [0] : [];
+  }
+  const places: number[] = [];
+  const step = overlapping ? 1 : wanted.length;
+  let place = text.indexOf(wanted);
+  while (place >= 0) {
+    places.push(place);
+    place = text.indexOf(wanted, place + step);
+  }
+  return places;
 }
 
 /** Lines `start` to `end` of `text`, both included, line endings kept. */
@@ -178,6 +229,37 @@ function factoryNameOf(context: object): string {
     : '';
 }
 
+/** The part of a shared text model that an edit needs. */
+interface IEditableText {
+  transact(change: () => void): void;
+  updateSource(start: number, end: number, value: string): void;
+}
+
+function isEditableText(model: object): model is IEditableText {
+  return (
+    'transact' in model &&
+    typeof model.transact === 'function' &&
+    'updateSource' in model &&
+    typeof model.updateSource === 'function'
+  );
+}
+
+/**
+ * Keep the next change out of the last undo step: changes made within half a
+ * second of each other are merged. `ISharedFile` does not declare the manager.
+ */
+function endUndoStep(model: object): void {
+  const manager = 'undoManager' in model ? model.undoManager : null;
+  if (
+    typeof manager === 'object' &&
+    manager !== null &&
+    'stopCapturing' in manager &&
+    typeof manager.stopCapturing === 'function'
+  ) {
+    manager.stopCapturing();
+  }
+}
+
 /** Resolves when the tab is closed. */
 function closing(widget: Widget): Promise<void> {
   return new Promise(resolve => {
@@ -190,8 +272,8 @@ function isPositiveInteger(value: unknown): value is number {
 }
 
 /**
- * Tells the agent about the file the user is looking at, and brings another
- * file to the front when asked. Never changes a document or saves it.
+ * Tells the agent about the file the user is looking at, brings another file to
+ * the front when asked, and changes text in an open one. Never saves a document.
  */
 export class FileBridge {
   constructor(
@@ -244,6 +326,8 @@ export class FileBridge {
           return await this._text(request.args);
         case 'find_open_file':
           return this._find(request.args);
+        case 'edit_open_file':
+          return await this._edit(request.args);
         default:
           return { ok: false, error: 'Unknown request.' };
       }
@@ -341,6 +425,88 @@ export class FileBridge {
       unsaved: context.model.dirty
     };
     return { ok: true, result: { ...answer } };
+  }
+
+  /** Replace exact text in an open editor, as one undo step. */
+  private async _edit(args: Record<string, unknown>): Promise<INotebookAnswer> {
+    const {
+      path,
+      old_text: oldText,
+      new_text: newText,
+      replace_all: all
+    } = args;
+    if (
+      typeof path !== 'string' ||
+      typeof oldText !== 'string' ||
+      typeof newText !== 'string' ||
+      typeof all !== 'boolean'
+    ) {
+      return { ok: false, error: 'The request for the file is not valid.' };
+    }
+    const context = await this._jumpTo(path, false);
+    if ('state' in context) {
+      return { ok: true, result: { ...context } };
+    }
+    // No await from here on, so the user cannot type between search and change.
+    const answer = this._replace(context, oldText, newText, all);
+    if (answer.state === 'edited') {
+      this._reveal(answer.line);
+    }
+    return { ok: true, result: { ...answer } };
+  }
+
+  private _replace(
+    context: DocumentRegistry.Context,
+    oldText: string,
+    newText: string,
+    all: boolean
+  ): IEdited | IEditRefused | ISeveralPlaces {
+    const { model, path } = context;
+    if (model.readOnly) {
+      return { state: 'read_only' };
+    }
+    const { sharedModel } = model;
+    if (!isEditableText(sharedModel)) {
+      throw new Error('the text of this file cannot be changed.');
+    }
+    const text = model.toString();
+    const places = findPlaces(text, oldText, !all);
+    if (places.length === 0) {
+      return { state: 'not_found' };
+    }
+    if (places.length > 1 && !all) {
+      return { state: 'several', places: places.length };
+    }
+    const growth = places.length * (newText.length - oldText.length);
+    if (growth > 0 && text.length + growth > EDIT_RESULT_MAX_CHARS) {
+      return { state: 'too_big' };
+    }
+    endUndoStep(sharedModel);
+    sharedModel.transact(() => {
+      // From the last place to the first, so the earlier offsets stay right.
+      for (const place of [...places].reverse()) {
+        sharedModel.updateSource(place, place + oldText.length, newText);
+      }
+    });
+    endUndoStep(sharedModel);
+    return {
+      state: 'edited',
+      path,
+      replaced: places.length,
+      line: text.slice(0, places[0]).split('\n').length,
+      unsaved: model.dirty
+    };
+  }
+
+  /** Scroll the agent's file to a line, unless it is behind the user's tab. */
+  private _reveal(line: number): void {
+    const working = this._working;
+    if (this._userLeft && this._shell.currentWidget !== working) {
+      return;
+    }
+    this._editors
+      .find(widget => widget === working)
+      ?.content.editor.revealPosition({ line: line - 1, column: 0 });
   }
 
   /** The loaded document of the tab in front, when it still is `path`. */

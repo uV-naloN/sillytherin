@@ -15,6 +15,7 @@ from sillytherin_agent.features.workspace.constants import (
     SPECIAL_FILES_NOTE,
 )
 from sillytherin_agent.features.workspace.models import (
+    FileEdit,
     FocusedFile,
     WorkspaceFile,
     WorkspaceListing,
@@ -46,12 +47,12 @@ READ_DECLINED_MESSAGE = (
     "The user did not allow reading this file. Do not read it another way."
 )
 NOT_OPEN_MESSAGE = (
-    "The user closed that file during the read. "
+    "The user closed that file meanwhile. "
     "Tell the user and ask whether to open it again."
 )
 SEVERAL_OPEN_MESSAGE = (
     "Several files match. Ask the user which one, naming their folders, "
-    "then call open_file_read with that path as listed."
+    "then use that path as listed."
 )
 BACKGROUND_NOTEBOOK_MESSAGE = "That is a notebook. Ask the user to open it or click its tab, then use notebook_read."
 HIDDEN_NOT_OPENED_MESSAGE = (
@@ -61,6 +62,33 @@ HIDDEN_NOT_OPENED_MESSAGE = (
 TOO_BIG_TO_OPEN_MESSAGE = (
     "That file is too big to open in a tab. "
     "Offer to read a part of it with workspace_read."
+)
+SAME_TEXT_MESSAGE = "old_text and new_text are the same, so there is nothing to change."
+NOT_IN_EDITOR_MESSAGE = (
+    "That file is not open in an editor. "
+    "Read it with open_file_read, which opens it, then edit it."
+)
+NOT_EDITABLE_MESSAGE = (
+    "That file can't be opened for editing, so nothing was changed. "
+    "Tell the user, and do not change it another way."
+)
+EDIT_DECLINED_MESSAGE = (
+    "The user did not allow changing this file. Do not change it another way."
+)
+TEXT_NOT_FOUND_MESSAGE = (
+    "That text is not in the file, so nothing was changed. "
+    "Read the file again with open_file_read; if the text is not there, tell the user."
+)
+EMPTY_OLD_TEXT_MESSAGE = (
+    "old_text can be empty only when the file is empty. Nothing was changed."
+)
+SEVERAL_PLACES_MESSAGE = (
+    "That text is in {places} places, so nothing was changed. Give more of the surrounding text, "
+    "or set replace_all to change every place."
+)
+READ_ONLY_MESSAGE = "That file is read-only, so nothing was changed. Tell the user."
+EDIT_TOO_BIG_MESSAGE = (
+    "The file would become too big, so nothing was changed. Tell the user."
 )
 NO_PAGE_MESSAGE = (
     "This chat is not connected to JupyterLab, so no open file can be seen."
@@ -566,3 +594,77 @@ def focused_step_line(file: FocusedFile) -> str:
     cut = f" (cut at {file.bytes_read:,} bytes)" if file.truncated else ""
     unsaved = ", unsaved changes included" if file.unsaved else ""
     return f"{counted}{cut}{unsaved}."
+
+
+def same_text_error() -> WorkspaceError:
+    """The edit would change nothing."""
+    return WorkspaceError(
+        ErrorCode.BAD_PAYLOAD, SAME_TEXT_MESSAGE, {"reason": "same_text"}
+    )
+
+
+def not_in_editor_error() -> WorkspaceError:
+    """No editor tab has the file; reading it opens one."""
+    return WorkspaceError(
+        ErrorCode.NOT_FOUND, NOT_IN_EDITOR_MESSAGE, {"reason": "not_in_editor"}
+    )
+
+
+def not_editable_error() -> WorkspaceError:
+    """The closed file is hidden or too big, so reading would not open it either."""
+    return WorkspaceError(
+        ErrorCode.NO_PERMISSION, NOT_EDITABLE_MESSAGE, {"reason": "not_editable"}
+    )
+
+
+def edit_declined_error(reason: str) -> WorkspaceError:
+    """The user pressed Skip, or did not answer, for a change to a hidden or sensitive file."""
+    return WorkspaceError(ErrorCode.DECLINED, EDIT_DECLINED_MESSAGE, {"reason": reason})
+
+
+def edit_state_error(
+    state: str, places: int = 0, empty_old: bool = False
+) -> WorkspaceError:
+    """Why the page changed nothing."""
+    if state == "closed":
+        return not_open_error()
+    if state == "several":
+        return WorkspaceError(
+            ErrorCode.NOT_FOUND,
+            SEVERAL_PLACES_MESSAGE.format(places=places),
+            {"reason": "several_places", "places": places},
+        )
+    code, reason, message = {
+        "not_found": (
+            ErrorCode.NOT_FOUND,
+            "text_not_found",
+            EMPTY_OLD_TEXT_MESSAGE if empty_old else TEXT_NOT_FOUND_MESSAGE,
+        ),
+        "read_only": (ErrorCode.NO_PERMISSION, "read_only", READ_ONLY_MESSAGE),
+        "too_big": (ErrorCode.TOO_LARGE, "edit_too_big", EDIT_TOO_BIG_MESSAGE),
+    }[state]
+    return WorkspaceError(code, message, {"reason": reason})
+
+
+def edit_to_json(edit: FileEdit) -> str:
+    """The change as the model reads it: where and how many places, never the text."""
+    return json.dumps(
+        {
+            "root": edit.root_label,
+            "path": edit.path,
+            "kind": "open_file_edit",
+            "replaced": edit.replaced,
+            "line": edit.line,
+            "unsaved_changes": edit.unsaved,
+        }
+    )
+
+
+def edit_step_line(edit: FileEdit) -> str:
+    """One line for the chat step: the places and the first line, never the text."""
+    where = (
+        f"1 place at line {edit.line:,}"
+        if edit.replaced == 1
+        else f"{edit.replaced:,} places, the first at line {edit.line:,}"
+    )
+    return f"Changed {where}, not saved yet."

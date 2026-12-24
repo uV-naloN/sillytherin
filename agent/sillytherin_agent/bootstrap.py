@@ -97,8 +97,8 @@ from sillytherin_agent.features.workspace.service import (
     PageFiles,
     WorkspaceFiles,
 )
+from sillytherin_agent.features.workspace.tools import edit_file, open_file
 from sillytherin_agent.features.workspace.tools import list as workspace_list
-from sillytherin_agent.features.workspace.tools import open_file
 from sillytherin_agent.features.workspace.tools import read as workspace_read
 from sillytherin_agent.features.workspace.tools.protocols import WorkspaceAccess
 from sillytherin_agent.shared.clock import utc_now
@@ -130,6 +130,7 @@ WORKSPACE_TOOLS: tuple[BaseTool, ...] = tuple(
         workspace_list.workspace_list,
         workspace_read.workspace_read,
         open_file.open_file_read,
+        edit_file.open_file_edit,
     )
 )
 _STEP_TITLE_FUNCTIONS = (
@@ -146,6 +147,7 @@ _STEP_TITLE_FUNCTIONS = (
     workspace_list.step_title,
     workspace_read.step_title,
     open_file.step_title,
+    edit_file.step_title,
 )
 _STEP_TITLES = {
     native_tool.name: (native_tool, step_title)
@@ -170,7 +172,7 @@ DATASET_TOOL_NAMES = frozenset(
     {"dataset_download", "dataset_list", "dataset_delete", "dataset_describe"}
 )
 WORKSPACE_FILE_TOOL_NAMES = frozenset(
-    {"workspace_list", "workspace_read", "open_file_read"}
+    {"workspace_list", "workspace_read", "open_file_read", "open_file_edit"}
 )
 
 
@@ -317,6 +319,7 @@ class TurnToolContext:
         None  # the file in front in JupyterLab; None in the app's own page
     )
     approve_hidden: ApproveHidden = open_file.ask_approval
+    approve_edit: ApproveHidden = edit_file.ask_approval
 
 
 class TurnDatasets(DatasetAccess, Protocol):
@@ -352,6 +355,7 @@ def build_tool_context_factory(
             workspace=workspace,
             page_files=chat.get(PAGE_FILES_KEY),
             approve_hidden=open_file.ask_approval,
+            approve_edit=edit_file.ask_approval,
         )
 
     return tool_context_for
