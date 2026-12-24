@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CORE_ROOT = REPO_ROOT / "sillytherin_agent"
 PACKAGE_ROOTS = (CORE_ROOT, REPO_ROOT / "sillytherin_observability")
 OWN_PACKAGE_NAMES = tuple(root.name for root in PACKAGE_ROOTS)
-API_DATA_FILES = tuple(CORE_ROOT / "api" / name for name in ("session_frames.py",))
+API_DATA_FILES = (CORE_ROOT / "api" / "messages" / "outgoing.py",)
 CONVERTER_PREFIXES = ("to_", "from_")
 CHECK_DECORATORS = {
     "field_validator",
