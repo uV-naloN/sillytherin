@@ -8,11 +8,11 @@ from pydantic import Field
 
 from sillytherin_agent.agent.tool_kit import ToolArguments, error_json, shorten
 from sillytherin_agent.features.workspace.constants import PATH_MAX_CHARS
+from sillytherin_agent.features.workspace.exceptions import read_declined_error
 from sillytherin_agent.features.workspace.models import WorkspaceListing
 from sillytherin_agent.features.workspace.rules import (
     file_to_json,
     folder_to_json,
-    read_declined_error,
     read_step_line,
 )
 from sillytherin_agent.features.workspace.tools.protocols import (
@@ -74,7 +74,7 @@ async def workspace_read(
     try:
         risk = await asyncio.to_thread(files.needs_approval, services.project_id, path)
         if risk and not await services.approve_hidden(path):
-            raise read_declined_error(risk)
+            raise read_declined_error(risk, path)
         result = await asyncio.to_thread(
             files.read_file,
             services.project_id,

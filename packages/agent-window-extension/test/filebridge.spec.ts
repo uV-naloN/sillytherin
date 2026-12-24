@@ -808,11 +808,13 @@ describe('FileBridge', () => {
         file.ready = Promise.reject(new Error('gone'));
         return open(file);
       });
+      const logged = jest.spyOn(console, 'error').mockImplementation();
       expect((await jump('notes.md', true)).ok).toBe(false);
       expect(shell.activateById).not.toHaveBeenCalled();
+      logged.mockRestore();
     });
 
-    it('should answer when a tab that cannot load closes itself', async () => {
+    it('should say that the file cannot be loaded', async () => {
       const { jump, open, close, openDocument, shell } = setupBehind();
       openDocument.mockImplementationOnce(path => {
         const file = fakeDocument(path);
@@ -821,14 +823,22 @@ describe('FileBridge', () => {
         setTimeout(() => close(widget));
         return widget;
       });
-      expect((await jump('notes.md', true)).ok).toBe(false);
+      expect(await jump('notes.md', true)).toEqual({
+        ok: false,
+        error:
+          'JupyterLab could not load this file. Check that it opens, then ask me again.'
+      });
       expect(shell.activateById).not.toHaveBeenCalled();
     });
 
-    it('should answer when JupyterLab has no editor', async () => {
+    it('should say that there is no editor', async () => {
       const { jump, openDocument } = setupBehind();
       openDocument.mockReturnValueOnce(undefined);
-      expect((await jump('notes.md', true)).ok).toBe(false);
+      expect(await jump('notes.md', true)).toEqual({
+        ok: false,
+        error:
+          'JupyterLab has no text editor for this file. Open it yourself to check.'
+      });
     });
 
     it('should not open without a jump', async () => {
@@ -1106,6 +1116,56 @@ describe('FileBridge', () => {
       expect(sourceOf(config)).toBe('host: 9090\n');
       config.model.sharedModel.undo();
       expect(sourceOf(config)).toBe('port: 9090\n');
+    });
+
+    it('should hide the detail of an unexpected error', async () => {
+      const logged = jest.spyOn(console, 'error').mockImplementation();
+      const { jump, contextForWidget } = setupBehind();
+      const failure = new Error('/home/app/secret.py');
+      contextForWidget.mockImplementation(() => {
+        throw failure;
+      });
+      expect(await jump('a/config.yaml')).toEqual({
+        ok: false,
+        error:
+          'JupyterLab could not open or change that file. Try again, or open it yourself.'
+      });
+      expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+      logged.mockRestore();
+    });
+
+    it('should say that the text cannot be changed', async () => {
+      const { config, edit } = setupBehind();
+      Object.defineProperty(config.model.sharedModel, 'updateSource', {
+        value: undefined
+      });
+      expect(await edit('a/config.yaml', '8080', '9090')).toEqual({
+        ok: false,
+        error:
+          "JupyterLab can't change the text of this file. Edit it yourself."
+      });
+      expect(sourceOf(config)).toBe('port: 8080\n');
+    });
+
+    type Behind = ReturnType<typeof setupBehind>;
+    it.each<[string, (page: Behind) => Promise<unknown>]>([
+      ['edit a closed file', ({ edit }) => edit('notes.md', 'a', 'b')],
+      ['read a closed file', ({ jump }) => jump('notes.md')],
+      ['open a picture', ({ jump }) => jump('logo.svg', true)],
+      [
+        'edit an open picture',
+        ({ edit, open }) => {
+          open(fakeDocument('plot.png', { factory: 'base64' }));
+          return edit('plot.png', 'a', 'b');
+        }
+      ]
+    ])('should leave everything as it was: %s', async (_, ask) => {
+      const page = setupBehind();
+      await ask(page);
+      expect(page.shell.currentWidget).toBe(page.tab);
+      expect(page.shell.activateById).not.toHaveBeenCalled();
+      expect(sourceOf(page.config)).toBe('port: 8080\n');
+      expect(page.config.model.dirty).toBe(false);
     });
   });
 

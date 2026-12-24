@@ -1,5 +1,6 @@
 """Observe native tool lifecycle events for the turn's existing progress UI."""
 
+import json
 from asyncio import CancelledError
 from collections.abc import Callable
 from typing import Any
@@ -19,6 +20,8 @@ from sillytherin_agent.shared.best_effort import best_effort
 
 UNAVAILABLE_TOOL = "This tool is not available for this reply."
 MISSING_STEP_OUTPUT = "Tool finished."
+ERROR_JSON_START = '{"error": '  # how error_json() begins
+MESSAGE_KEY = '"message": '
 
 
 class NativeToolProgress(AsyncCallbackHandler):
@@ -85,11 +88,24 @@ class NativeToolProgress(AsyncCallbackHandler):
         self.observed_result_ids.clear()
 
 
+def failure_reason(text: str) -> str:
+    """The sentence for the user in a failed tool's error JSON, or the text itself when it is not one."""
+    if not text.startswith(ERROR_JSON_START):
+        return text
+    # decode only the message: a long result is cut, which leaves the JSON incomplete
+    _, _, rest = text.partition(MESSAGE_KEY)
+    try:
+        message, _end = json.JSONDecoder().raw_decode(rest)
+    except json.JSONDecodeError:
+        return UNEXPECTED_TOOL_FAILURE
+    return message if isinstance(message, str) else UNEXPECTED_TOOL_FAILURE
+
+
 def step_output(message: ToolMessage) -> str:
     if message.status == "error":
         safe_reason = UNEXPECTED_TOOL_FAILURE
         if message.text.startswith(TOOL_FAILURE_PREFIX):
-            safe_reason = message.text.removeprefix(TOOL_FAILURE_PREFIX)
+            safe_reason = failure_reason(message.text.removeprefix(TOOL_FAILURE_PREFIX))
         return f"Failed: {safe_reason}"
     return (
         message.artifact if isinstance(message.artifact, str) else MISSING_STEP_OUTPUT

@@ -29,78 +29,6 @@ SPECIAL_MESSAGE = "No permission: that is a special system file, not a document.
 NOT_FOUND_FILE_MESSAGE = (
     "No file at that path. Call workspace_list to see what is there."
 )
-NONE_OPEN_MESSAGE = (
-    "No file is open in JupyterLab. Tell the user and ask them to open one."
-)
-NOT_A_FILE_MESSAGE = "The tab in front is not a file."
-LAST_FILE_MESSAGE = (
-    "The last file the user worked in is ./{last_file}. Read it with open_file_read and that path "
-    "(notebook_read for a notebook) and tell the user which file you read."
-)
-NO_LAST_FILE_MESSAGE = "Ask the user which file they mean."
-NOTEBOOK_IN_FRONT_MESSAGE = "A notebook is in front. Use notebook_read for it."
-PREVIEW_MESSAGE = (
-    "A preview of ./{path} is in front. Read it with open_file_read and that path."
-)
-MOVED_MESSAGE = "The user switched tabs during the read. Call open_file_read again."
-READ_DECLINED_MESSAGE = (
-    "The user did not allow reading this file. Do not read it another way."
-)
-NOT_OPEN_MESSAGE = (
-    "The user closed that file meanwhile. "
-    "Tell the user and ask whether to open it again."
-)
-SEVERAL_OPEN_MESSAGE = (
-    "Several files match. Ask the user which one, naming their folders, "
-    "then use that path as listed."
-)
-BACKGROUND_NOTEBOOK_MESSAGE = "That is a notebook. Ask the user to open it or click its tab, then use notebook_read."
-HIDDEN_NOT_OPENED_MESSAGE = (
-    "JupyterLab does not open hidden files in a tab. "
-    "Read the saved copy with workspace_read, which asks the user first."
-)
-TOO_BIG_TO_OPEN_MESSAGE = (
-    "That file is too big to open in a tab. "
-    "Offer to read a part of it with workspace_read."
-)
-SAME_TEXT_MESSAGE = "old_text and new_text are the same, so there is nothing to change."
-NOT_IN_EDITOR_MESSAGE = (
-    "That file is not open in an editor. "
-    "Read it with open_file_read, which opens it, then edit it."
-)
-NOT_EDITABLE_MESSAGE = (
-    "That file can't be opened for editing, so nothing was changed. "
-    "Tell the user, and do not change it another way."
-)
-EDIT_DECLINED_MESSAGE = (
-    "The user did not allow changing this file. Do not change it another way."
-)
-TEXT_NOT_FOUND_MESSAGE = (
-    "That text is not in the file, so nothing was changed. "
-    "Read the file again with open_file_read; if the text is not there, tell the user."
-)
-EMPTY_OLD_TEXT_MESSAGE = (
-    "old_text can be empty only when the file is empty. Nothing was changed."
-)
-SEVERAL_PLACES_MESSAGE = (
-    "That text is in {places} places, so nothing was changed. Give more of the surrounding text, "
-    "or set replace_all to change every place."
-)
-READ_ONLY_MESSAGE = "That file is read-only, so nothing was changed. Tell the user."
-EDIT_TOO_BIG_MESSAGE = (
-    "The file would become too big, so nothing was changed. Tell the user."
-)
-NO_PAGE_MESSAGE = (
-    "This chat is not connected to JupyterLab, so no open file can be seen."
-)
-NO_FOLDER_MESSAGE = (
-    "The agent was started without an open folder, so open files can't be checked or read. "
-    "Tell the user."
-)
-NOT_ON_DISK_MESSAGE = (
-    "That file is no longer in the open folder. Ask the user to save it first."
-)
-BAD_PAGE_ANSWER_MESSAGE = "JupyterLab sent an answer that can't be used."
 FILE_TYPE_RE = re.compile(r"^[a-z0-9]{1,16}$")
 UTF8_MAX_CHAR_BYTES = 4
 
@@ -336,12 +264,12 @@ def check_range(start_line: int | None, end_line: int | None) -> tuple[int, int 
 
 
 def bad_range_error() -> WorkspaceError:
-    """Numbers that cannot be a line range; the model is told to ask the user which part they want."""
+    """Numbers that cannot be a line range."""
     return WorkspaceError(
         ErrorCode.BAD_RANGE,
-        "Not a valid line range: start_line must be 1 or more, and end_line must not be before start_line. "
-        "Tell the user and ask which part they want.",
+        "That is not a valid range of lines. Tell me which part you want.",
         {"reason": "invalid"},
+        advice="start_line must be 1 or more, and end_line must not be before start_line.",
     )
 
 
@@ -350,7 +278,7 @@ def past_end_error(start_line: int, file_lines: int) -> WorkspaceError:
     return WorkspaceError(
         ErrorCode.BAD_RANGE,
         f"The file has only {file_lines:,} {'line' if file_lines == 1 else 'lines'}, so line {start_line:,} is past the end. "
-        "Tell the user how many lines the file has and ask which part they want.",
+        "Tell me which part you want.",
         {"reason": "past_end", "file_lines": file_lines},
     )
 
@@ -407,73 +335,12 @@ def number_lines(text: str, first: int) -> str:
     return "".join(f"{first + index}: {row}" for index, row in enumerate(rows))
 
 
-def focused_state_error(state: str, last_file: str = "") -> WorkspaceError:
-    """Why the tab in front can't be read: nothing open, not a file, a notebook, or switched meanwhile."""
-    if state == "not_a_file":
-        advice = (
-            LAST_FILE_MESSAGE.format(last_file=last_file)
-            if last_file
-            else NO_LAST_FILE_MESSAGE
-        )
-        details = {"reason": state} | ({"last_file": last_file} if last_file else {})
-        return WorkspaceError(
-            ErrorCode.NOT_FOUND, f"{NOT_A_FILE_MESSAGE} {advice}", details
-        )
-    code, reason, message = {
-        "none": (ErrorCode.NOT_FOUND, "none_open", NONE_OPEN_MESSAGE),
-        "notebook": (ErrorCode.NOT_TEXT, "notebook", NOTEBOOK_IN_FRONT_MESSAGE),
-        "moved": (ErrorCode.STALE, "moved", MOVED_MESSAGE),
-    }[state]
-    return WorkspaceError(code, message, {"reason": reason})
-
-
-def not_open_error() -> WorkspaceError:
-    """The tab was closed between the check and the read."""
-    return WorkspaceError(ErrorCode.NOT_FOUND, NOT_OPEN_MESSAGE, {"reason": "not_open"})
-
-
-def several_open_error(paths: list[str]) -> WorkspaceError:
-    """More than one file matches the name; the paths to choose from."""
-    return WorkspaceError(
-        ErrorCode.NOT_FOUND,
-        SEVERAL_OPEN_MESSAGE,
-        {"reason": "several_open", "open_files": [f"./{path}" for path in paths]},
-    )
-
-
-def background_tab_error() -> WorkspaceError:
-    """The named file is a notebook, which this tool does not open."""
-    return WorkspaceError(
-        ErrorCode.NOT_TEXT, BACKGROUND_NOTEBOOK_MESSAGE, {"reason": "notebook"}
-    )
-
-
-def preview_error(path: str) -> WorkspaceError:
-    """A preview is in front; names its file so the editor can be opened."""
-    return WorkspaceError(
-        ErrorCode.NOT_TEXT,
-        PREVIEW_MESSAGE.format(path=path),
-        {"reason": "preview", "path": path},
-    )
-
-
-def hidden_not_opened_error() -> WorkspaceError:
-    """Jupyter Server refuses hidden files by default, and JupyterLab then shows an error dialog."""
-    return WorkspaceError(
-        ErrorCode.NOT_FOUND, HIDDEN_NOT_OPENED_MESSAGE, {"reason": "hidden_not_opened"}
-    )
-
-
-def too_big_to_open_error() -> WorkspaceError:
-    """The closed file is over OPEN_MAX_BYTES."""
-    return WorkspaceError(
-        ErrorCode.TOO_LARGE, TOO_BIG_TO_OPEN_MESSAGE, {"reason": "too_big_to_open"}
-    )
-
-
 def is_sensitive(path: str) -> bool:
-    """Whether the file's name suggests that it holds secrets."""
-    name = path.rpartition("/")[2].lower()
+    """Whether the name of the file, or of a folder on its relative path, suggests secrets."""
+    return any(_suggests_secrets(part) for part in path.lower().split("/"))
+
+
+def _suggests_secrets(name: str) -> bool:
     return (
         name.endswith(SENSITIVE_ENDINGS)
         or name.startswith(SENSITIVE_STARTS)
@@ -484,35 +351,6 @@ def is_sensitive(path: str) -> bool:
 def is_hidden(path: str) -> bool:
     """Whether the file or a folder on its relative path starts with "."."""
     return any(part.startswith(".") for part in path.split("/"))
-
-
-def read_declined_error(reason: str) -> WorkspaceError:
-    """The user pressed Skip, or did not answer, for a hidden or sensitive file."""
-    return WorkspaceError(ErrorCode.DECLINED, READ_DECLINED_MESSAGE, {"reason": reason})
-
-
-def no_page_error() -> WorkspaceError:
-    """The chat runs in the app's own page, which has no JupyterLab tabs."""
-    return WorkspaceError(ErrorCode.NOT_FOUND, NO_PAGE_MESSAGE, {"reason": "no_page"})
-
-
-def no_folder_error() -> WorkspaceError:
-    """Without a folder given at start there is nothing to check an open file against."""
-    return WorkspaceError(
-        ErrorCode.NO_PERMISSION, NO_FOLDER_MESSAGE, {"reason": "no_folder"}
-    )
-
-
-def not_on_disk_error() -> WorkspaceError:
-    """The tab is still open, but its file was deleted or moved."""
-    return WorkspaceError(
-        ErrorCode.NOT_FOUND, NOT_ON_DISK_MESSAGE, {"reason": "not_on_disk"}
-    )
-
-
-def bad_page_answer_error() -> WorkspaceError:
-    """The page's answer has a missing or wrongly typed field."""
-    return WorkspaceError(ErrorCode.BAD_PAYLOAD, BAD_PAGE_ANSWER_MESSAGE)
 
 
 def cut_page_text(text: str, max_bytes: int) -> tuple[str, int]:
@@ -594,56 +432,6 @@ def focused_step_line(file: FocusedFile) -> str:
     cut = f" (cut at {file.bytes_read:,} bytes)" if file.truncated else ""
     unsaved = ", unsaved changes included" if file.unsaved else ""
     return f"{counted}{cut}{unsaved}."
-
-
-def same_text_error() -> WorkspaceError:
-    """The edit would change nothing."""
-    return WorkspaceError(
-        ErrorCode.BAD_PAYLOAD, SAME_TEXT_MESSAGE, {"reason": "same_text"}
-    )
-
-
-def not_in_editor_error() -> WorkspaceError:
-    """No editor tab has the file; reading it opens one."""
-    return WorkspaceError(
-        ErrorCode.NOT_FOUND, NOT_IN_EDITOR_MESSAGE, {"reason": "not_in_editor"}
-    )
-
-
-def not_editable_error() -> WorkspaceError:
-    """The closed file is hidden or too big, so reading would not open it either."""
-    return WorkspaceError(
-        ErrorCode.NO_PERMISSION, NOT_EDITABLE_MESSAGE, {"reason": "not_editable"}
-    )
-
-
-def edit_declined_error(reason: str) -> WorkspaceError:
-    """The user pressed Skip, or did not answer, for a change to a hidden or sensitive file."""
-    return WorkspaceError(ErrorCode.DECLINED, EDIT_DECLINED_MESSAGE, {"reason": reason})
-
-
-def edit_state_error(
-    state: str, places: int = 0, empty_old: bool = False
-) -> WorkspaceError:
-    """Why the page changed nothing."""
-    if state == "closed":
-        return not_open_error()
-    if state == "several":
-        return WorkspaceError(
-            ErrorCode.NOT_FOUND,
-            SEVERAL_PLACES_MESSAGE.format(places=places),
-            {"reason": "several_places", "places": places},
-        )
-    code, reason, message = {
-        "not_found": (
-            ErrorCode.NOT_FOUND,
-            "text_not_found",
-            EMPTY_OLD_TEXT_MESSAGE if empty_old else TEXT_NOT_FOUND_MESSAGE,
-        ),
-        "read_only": (ErrorCode.NO_PERMISSION, "read_only", READ_ONLY_MESSAGE),
-        "too_big": (ErrorCode.TOO_LARGE, "edit_too_big", EDIT_TOO_BIG_MESSAGE),
-    }[state]
-    return WorkspaceError(code, message, {"reason": reason})
 
 
 def edit_to_json(edit: FileEdit) -> str:

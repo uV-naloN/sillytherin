@@ -24,6 +24,32 @@ from sillytherin_agent.features.workspace.constants import (
     SCAN_MAX_BYTES,
     TEXT_SNIFF_BYTES,
 )
+from sillytherin_agent.features.workspace.exceptions import (
+    bad_page_answer_error,
+    edit_declined_error,
+    edit_state_error,
+    hidden_not_opened_error,
+    missing_file_error,
+    moved_error,
+    named_notebook_error,
+    no_folder_error,
+    no_page_error,
+    none_open_error,
+    not_a_file_error,
+    not_a_text_file_error,
+    not_editable_error,
+    not_in_editor_error,
+    not_on_disk_error,
+    not_open_error,
+    notebook_in_front_error,
+    outside_folder_error,
+    preview_error,
+    read_declined_error,
+    same_text_error,
+    several_open_error,
+    too_big_to_open_error,
+    unreadable_open_file_error,
+)
 from sillytherin_agent.features.workspace.models import (
     FileEdit,
     FocusedFile,
@@ -35,40 +61,23 @@ from sillytherin_agent.features.workspace.models import (
     WorkspaceRoot,
 )
 from sillytherin_agent.features.workspace.rules import (
-    background_tab_error,
-    bad_page_answer_error,
     check_range,
     check_relative,
     count_lines,
     cut_page_text,
     decode_prefix,
     decode_text,
-    edit_declined_error,
-    edit_state_error,
     file_type,
-    focused_state_error,
-    hidden_not_opened_error,
     is_hidden,
     is_inside,
     is_sensitive,
     looks_like_text,
     matches_pattern,
-    no_folder_error,
-    no_page_error,
-    not_editable_error,
     not_found_file_error,
-    not_in_editor_error,
-    not_on_disk_error,
-    not_open_error,
     not_text_error,
     outside_error,
     past_end_error,
-    preview_error,
-    read_declined_error,
-    same_text_error,
-    several_open_error,
     special_error,
-    too_big_to_open_error,
     too_far_error,
     unreadable_error,
     unreadable_file_error,
@@ -146,11 +155,11 @@ class PageFiles:
             },
         )
         if answer.get("state") == "closed":
-            raise not_open_error()
+            raise not_open_error(path)
         if answer.get("state") == "not_text":
-            raise not_text_error(os.path.basename(path))
+            raise not_a_text_file_error(path)
         if answer.get("state") == "moved":
-            raise focused_state_error("moved")
+            raise moved_error()
         if (
             answer.get("state") != "text"
             or not all(isinstance(answer.get(key), str) for key in ("path", "content"))
@@ -163,7 +172,7 @@ class PageFiles:
         ):
             raise bad_page_answer_error()
         if answer["path"] != path:
-            raise focused_state_error("moved")
+            raise moved_error()
         return answer
 
     async def edit(
@@ -184,7 +193,7 @@ class PageFiles:
             places = answer.get("places", 0)
             if state == "several" and not (_is_count(places) and places > 1):
                 raise bad_page_answer_error()
-            raise edit_state_error(state, places, empty_old=not old_text)
+            raise edit_state_error(state, path, places, empty_old=not old_text)
         replaced, line, unsaved = (
             answer.get(key) for key in ("replaced", "line", "unsaved")
         )
@@ -256,25 +265,34 @@ class WorkspaceFiles:
         """The normalised path of a file open in JupyterLab, or a refusal; reads nothing."""
         return self._locate(project_id, path).relative
 
-    def _locate(self, project_id: str, path: str) -> "_ResolvedPath":
+    def _locate(
+        self, project_id: str, path: str, asked: str | None = None
+    ) -> "_ResolvedPath":
+        """Where an open file is; one outside is named only by the path that was `asked` for."""
         if self._lab_dir is None:
             raise no_folder_error()
-        found = self._resolve(project_id, path)
+        try:
+            found = self._resolve(project_id, path)
+        except WorkspaceError as error:
+            raise outside_folder_error(asked) from error
         if not os.path.isfile(found.target_real):
-            raise not_on_disk_error()
+            raise not_on_disk_error(found.relative)
         return found
 
     async def _choose_open(
         self, project_id: str, page: PageFiles, path: str
     ) -> tuple[OpenTab, bool]:
         """The one file `path` means and whether an editor has it open, or a refusal."""
-        name = check_relative(path)
+        try:
+            name = check_relative(path)
+        except WorkspaceError as error:
+            raise outside_folder_error(path) from error
         if not name:
-            raise not_found_file_error()
+            raise missing_file_error(path)
         tabs = await page.find(name, exact=path.startswith("./"))
         matches = await asyncio.to_thread(self._matches, project_id, name, tabs)
         if len(matches) > 1:
-            raise several_open_error(list(matches)[:OPEN_MATCHES_MAX])
+            raise several_open_error(name, list(matches)[:OPEN_MATCHES_MAX])
         return next(iter(matches.values()))
 
     def _matches(
@@ -300,27 +318,27 @@ class WorkspaceFiles:
             if name not in matches and os.path.isfile(closed.target_real):
                 matches[name] = (OpenTab("text", name, False), False)
         if not matches:
-            raise outside_error() if outside else not_found_file_error()
+            raise outside_folder_error(name) if outside else missing_file_error(name)
         return matches
 
     def _check_closed(self, found: "_ResolvedPath") -> None:
         """Refuse a file that should not be opened in a tab; reads only its first bytes."""
         if found.relative.lower().endswith(".ipynb"):
-            raise background_tab_error()
+            raise named_notebook_error(found.relative)
         if is_hidden(found.relative):
-            raise hidden_not_opened_error()
+            raise hidden_not_opened_error(found.relative)
         try:
             with open(found.target_real, "rb") as opened:
                 head = opened.read(TEXT_SNIFF_BYTES)
                 size = os.fstat(opened.fileno()).st_size
         except PermissionError as error:
-            raise unreadable_file_error() from error
+            raise unreadable_open_file_error(found.relative) from error
         except OSError as error:
-            raise not_found_file_error() from error
+            raise missing_file_error(found.relative) from error
         if not looks_like_text(head):
-            raise not_text_error(os.path.basename(found.relative))
+            raise not_a_text_file_error(found.relative)
         if size > OPEN_MAX_BYTES:
-            raise too_big_to_open_error()
+            raise too_big_to_open_error(found.relative)
 
     def _check_openable(self, found: "_ResolvedPath") -> None:
         """Refuse an edit for good when a read would not open the closed file either."""
@@ -328,7 +346,7 @@ class WorkspaceFiles:
             self._check_closed(found)
         except WorkspaceError as error:
             if (error.details or {}).get("reason") in NEVER_OPENED:
-                raise not_editable_error() from error
+                raise not_editable_error(found.relative) from error
             raise
 
     def needs_approval(self, project_id: str, path: str) -> str | None:
@@ -352,20 +370,22 @@ class WorkspaceFiles:
             last_file = await asyncio.to_thread(
                 self._nameable, project_id, tab.last_file
             )
-            raise focused_state_error(tab.state, last_file)
-        if tab.state in ("none", "notebook"):
-            raise focused_state_error(tab.state)
+            raise not_a_file_error(last_file)
+        if tab.state == "none":
+            raise none_open_error()
+        if tab.state == "notebook":
+            raise notebook_in_front_error()
         if tab.other_drive:
-            raise outside_error()
+            raise outside_folder_error()
         return tab
 
     async def _locate_text(
-        self, project_id: str, tab: FocusedTab | OpenTab
+        self, project_id: str, tab: FocusedTab | OpenTab, asked: str | None = None
     ) -> "_ResolvedPath":
         """Where the tab's file is on disk; refused when it is gone, outside or not text."""
-        found = await asyncio.to_thread(self._locate, project_id, tab.path)
+        found = await asyncio.to_thread(self._locate, project_id, tab.path, asked)
         if tab.state == "not_text":
-            raise not_text_error(os.path.basename(found.relative))
+            raise not_a_text_file_error(found.relative)
         return found
 
     async def _find_named(
@@ -376,8 +396,8 @@ class WorkspaceFiles:
             raise no_folder_error()
         tab, in_editor = await self._choose_open(project_id, page, path)
         if tab.state == "notebook":
-            raise background_tab_error()
-        return tab, in_editor, await self._locate_text(project_id, tab)
+            raise named_notebook_error(tab.path)
+        return tab, in_editor, await self._locate_text(project_id, tab, asked=path)
 
     async def read_focused(
         self,
@@ -405,7 +425,7 @@ class WorkspaceFiles:
             await asyncio.to_thread(self._check_closed, found)
         risk = _read_risk(found)
         if risk and not await approve_hidden(found.relative):
-            raise read_declined_error(risk)
+            raise read_declined_error(risk, found.relative)
         limit = min(self._read_max_bytes, PAGE_TEXT_MAX_BYTES)
         answer = await page.text(
             tab.path,
@@ -456,10 +476,10 @@ class WorkspaceFiles:
         tab, in_editor, found = await self._find_named(project_id, page, path)
         if not in_editor:
             await asyncio.to_thread(self._check_openable, found)
-            raise not_in_editor_error()
+            raise not_in_editor_error(found.relative)
         risk = _read_risk(found)
         if risk and not await approve_edit(found.relative):
-            raise edit_declined_error(risk)
+            raise edit_declined_error(risk, found.relative)
         replaced, line, unsaved = await page.edit(
             tab.path, old_text, new_text, replace_all
         )

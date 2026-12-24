@@ -78,9 +78,18 @@ async def ask_pick(question: str, choices: tuple[Choice, ...]) -> str | None:
 
 
 def error_json(error: WorkspaceError) -> str:
-    """The error with its structured details, for the model to act on."""
+    """The error with its advice and structured details, for the model to act on.
+
+    The code and the message come first, so both survive when a long result is cut.
+    """
+    advice = {"advice": error.advice} if error.advice else {}
     return json.dumps(
-        {"error": error.code, "message": error.message, **(error.details or {})}
+        {
+            "error": error.code,
+            "message": error.message,
+            **advice,
+            **(error.details or {}),
+        }
     )
 
 

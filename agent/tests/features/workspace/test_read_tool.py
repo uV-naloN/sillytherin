@@ -468,3 +468,18 @@ def test_outside_hidden_file_never_asks(service):
 def test_missing_hidden_file_never_asks(service):
     message, asked = ask_and_run(service, ".missing", True)
     assert json.loads(failure_text(message))["error"] == "NOT_FOUND" and asked == []
+
+
+def test_listing_a_sensitive_folder_does_not_ask(service, lab):
+    (lab / "secrets").mkdir()
+    (lab / "secrets" / "config.yaml").write_text("port: 8080\n")
+    message, asked = ask_and_run(service, "secrets", False)
+    assert "secrets/config.yaml" in message.content and asked == []
+
+
+def test_workspace_read_asks_for_a_sensitive_folder(service, lab):
+    (lab / "secrets").mkdir()
+    (lab / "secrets" / "config.yaml").write_text("port: 8080\n")
+    message, asked = ask_and_run(service, "secrets/config.yaml", False)
+    assert declined_reason(message) == "sensitive"
+    assert asked == ["secrets/config.yaml"]

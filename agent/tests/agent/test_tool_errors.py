@@ -5,6 +5,7 @@ import json
 
 import pytest
 from langchain.agents.middleware import ToolCallRequest
+from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from sillytherin_agent.agent.middleware.tool_error_boundary import ToolErrorBoundary
@@ -13,6 +14,7 @@ from sillytherin_agent.agent.tool_kit import (
     MAX_TOOL_ERROR_CHARS,
     TOOL_FAILURE_PREFIX,
 )
+from sillytherin_agent.agent.tool_progress import step_output
 from sillytherin_agent.features.chat.service.session_init import HISTORY_KEY
 from sillytherin_agent.features.datasets.tools import delete as dataset_delete
 from sillytherin_agent.features.datasets.tools import download as dataset_download
@@ -165,3 +167,66 @@ def test_control_signals_pass_through(signal: type[BaseException]) -> None:
 
     with pytest.raises(signal):
         asyncio.run(ToolErrorBoundary().awrap_tool_call(request, handler))
+
+
+# The step shows the sentence, the model gets the rest
+# Baseline: a tool raises "Not here." with a reason and advice.
+
+
+def refused(
+    message: str = "Not here.", advice: str | None = "Look again.", **details: object
+) -> ToolMessage:
+    class Refusing:
+        def describe(self, project_id, dataset_id):
+            raise WorkspaceError(
+                ErrorCode.NOT_FOUND, message, {"reason": "gone", **details}, advice
+            )
+
+        def view_for_model(self, project_id, dataset_id):
+            return self.describe(project_id, dataset_id)
+
+    return asyncio.run(
+        call_tool(
+            dataset_delete.dataset_delete,
+            {"dataset_id": "hf-org--name"},
+            fake_services(datasets=Refusing()),
+        )
+    )
+
+
+def test_step_shows_only_the_sentence() -> None:
+    assert step_output(refused()) == "Failed: Not here."
+
+
+def test_model_gets_code_and_advice() -> None:
+    assert json.loads(failure_text(refused())) == {
+        "error": "NOT_FOUND",
+        "message": "Not here.",
+        "advice": "Look again.",
+        "reason": "gone",
+    }
+
+
+def test_no_advice_adds_no_key() -> None:
+    assert "advice" not in json.loads(failure_text(refused(advice=None)))
+
+
+def test_sentence_survives_cut_details() -> None:
+    message = refused(files=["x" * MAX_TOOL_ERROR_CHARS])
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(failure_text(message))
+    assert step_output(message) == "Failed: Not here."
+
+
+def test_cut_message_is_not_shown() -> None:
+    message = refused("x" * MAX_TOOL_ERROR_CHARS)
+    assert step_output(message) == "Failed: Could not complete the tool call."
+
+
+def test_json_without_a_message_is_not_shown() -> None:
+    message = ToolMessage(
+        content=f'{TOOL_FAILURE_PREFIX}{{"error": "X"}}',
+        status="error",
+        tool_call_id="c1",
+    )
+    assert step_output(message) == "Failed: Could not complete the tool call."
