@@ -100,14 +100,14 @@ def test_tab_is_not_a_file_names_the_last_file(service):
     error = refusal(service, page)
     assert error.code == ErrorCode.NOT_FOUND
     assert error.details == {"reason": "not_a_file", "last_file": "config.yaml"}
-    assert "./config.yaml" in error.message and "open_file_read" in error.message
+    assert "./config.yaml" in error.message and "open_file_read" in error.advice
     assert page.ops == CHECKED_ONLY
 
 
 def test_notebook_points_to_notebook_read(service):
     page = FakePage("a.ipynb", tab={"state": "notebook"})
     error = refusal(service, page)
-    assert error.code == ErrorCode.NOT_TEXT and "notebook_read" in error.message
+    assert error.code == ErrorCode.NOT_TEXT and "notebook_read" in error.advice
     assert page.ops == CHECKED_ONLY
 
 
@@ -203,7 +203,7 @@ def test_preview_is_not_read(service):
         ErrorCode.NOT_TEXT,
         {"reason": "preview", "path": "src/README.md"},
     )
-    assert "open_file_read" in error.message
+    assert "open_file_read" in error.advice
     assert page.ops == CHECKED_ONLY
 
 

@@ -38,7 +38,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-class RequestError extends Error {}
+/** A refusal whose message is written for the user. */
+export class RequestError extends Error {}
 
 interface IOutputLine {
   kind: 'stdout' | 'stderr' | 'result' | 'error' | 'image';

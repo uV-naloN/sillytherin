@@ -7,6 +7,11 @@ import type { DocumentRegistry } from '@jupyterlab/docregistry';
 import type { IEditorTracker } from '@jupyterlab/fileeditor';
 import type { Widget } from '@lumino/widgets';
 import type { INotebookAnswer, INotebookRequest } from './notebookbridge';
+import { RequestError } from './notebookbridge';
+
+/** Sent instead of an unexpected error, whose text may hold paths. */
+const UNEXPECTED_ERROR =
+  'JupyterLab could not open or change that file. Try again, or open it yourself.';
 
 /** What the agent can ask about files: find one, read its text, change it. */
 export type FileOp =
@@ -332,10 +337,11 @@ export class FileBridge {
           return { ok: false, error: 'Unknown request.' };
       }
     } catch (error) {
-      return {
-        ok: false,
-        error: `JupyterLab could not do that: ${String(error)}`
-      };
+      if (error instanceof RequestError) {
+        return { ok: false, error: error.message };
+      }
+      console.error('A file request of the agent failed.', error);
+      return { ok: false, error: UNEXPECTED_ERROR };
     }
   }
 
@@ -467,7 +473,9 @@ export class FileBridge {
     }
     const { sharedModel } = model;
     if (!isEditableText(sharedModel)) {
-      throw new Error('the text of this file cannot be changed.');
+      throw new RequestError(
+        "JupyterLab can't change the text of this file. Edit it yourself."
+      );
     }
     const text = model.toString();
     const places = findPlaces(text, oldText, !all);
@@ -554,7 +562,9 @@ export class FileBridge {
     }
     const context = widget && this._documents.contextForWidget(widget);
     if (!widget || !context) {
-      throw new Error('there is no text editor for this file.');
+      throw new RequestError(
+        'JupyterLab has no text editor for this file. Open it yourself to check.'
+      );
     }
     // A tab whose file cannot be loaded closes itself and is never ready.
     await Promise.race([context.ready, closing(widget)]);
@@ -564,7 +574,9 @@ export class FileBridge {
       this._stateOf(widget, context) !== 'text'
     ) {
       if (opened && widget.isDisposed) {
-        throw new Error('the file could not be loaded.');
+        throw new RequestError(
+          'JupyterLab could not load this file. Check that it opens, then ask me again.'
+        );
       }
       return { state: 'closed' };
     }

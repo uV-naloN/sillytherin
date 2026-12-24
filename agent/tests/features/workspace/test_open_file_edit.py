@@ -30,6 +30,8 @@ EDITED = ["find_open_file", "edit_open_file"]
 def files_on_disk(lab):
     (lab / "config.yaml").write_text(CONFIG_TEXT)
     (lab / "server.pem").write_text("-----BEGIN\n")
+    (lab / "secrets").mkdir()
+    (lab / "secrets" / "config.yaml").write_text(CONFIG_TEXT)
 
 
 @pytest.fixture
@@ -103,7 +105,7 @@ def test_closed_file_is_not_changed(service):
     page = FakePage()
     error = refusal(service, page)
     assert (error.code, reason_of(error)) == (ErrorCode.NOT_FOUND, "not_in_editor")
-    assert "open_file_read" in error.message
+    assert "open_file_read" in error.advice
     assert page.ops == FOUND_ONLY
 
 
@@ -132,7 +134,7 @@ def test_file_that_does_not_exist(service):
     page = FakePage()
     error = refusal(service, page, "gone.md")
     assert error.code == ErrorCode.NOT_FOUND
-    assert "workspace_list" in error.message
+    assert "workspace_list" in error.advice
     assert page.ops == FOUND_ONLY
 
 
@@ -207,8 +209,9 @@ def test_closed_hidden_file_ends_the_try(service, path):
     page = FakePage()
     error = refusal(service, page, path)
     assert (error.code, reason_of(error)) == (ErrorCode.NO_PERMISSION, "not_editable")
-    assert "open_file_read" not in error.message
-    assert "workspace_read" not in error.message
+    told = f"{error.message} {error.advice}"
+    assert "open_file_read" not in told
+    assert "workspace_read" not in told
     assert page.ops == FOUND_ONLY
 
 
@@ -221,7 +224,7 @@ def test_big_closed_file_ends_the_try(service, monkeypatch):
 
 def test_empty_old_text_is_explained(service):
     error = refusal(service, config_page(edited={"state": "not_found"}), old="")
-    assert "only when the file is empty" in error.message
+    assert "only when the file is empty" in error.advice
 
 
 # ---- The tool and its wording · unit
@@ -373,7 +376,12 @@ def test_card_names_the_file(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("path", "reason"), [("server.pem", "sensitive"), (".env", "hidden")]
+    ("path", "reason"),
+    [
+        ("server.pem", "sensitive"),
+        (".env", "hidden"),
+        ("secrets/config.yaml", "sensitive"),
+    ],
 )
 def test_skip_changes_nothing(service, path, reason):
     page = FakePage(open=[path])

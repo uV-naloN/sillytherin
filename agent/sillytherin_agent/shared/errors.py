@@ -49,14 +49,22 @@ class ErrorCode:
 class WorkspaceError(SillytherinError):
     """A rejected workspace action, with a code the panel can show.
 
-    `details` carries structured data for the model, e.g. NO_SPACE sizes.
+    `details` carries structured data for the model, e.g. NO_SPACE sizes; `advice` tells the model what to do next and is
+    never shown to the user.
     """
 
-    def __init__(self, code: str, message: str, details: dict | None = None):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        details: dict | None = None,
+        advice: str | None = None,
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
         self.details = details
+        self.advice = advice
 
 
 @dataclass

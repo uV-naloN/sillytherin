@@ -238,3 +238,23 @@ def test_reply_learns_the_text_is_gone(client, model):
         events_until(tab, "reply.ended")
 
     assert "text_not_found" in json.dumps(model.requests[1]["messages"])
+
+
+# ---- A refusal in the chat · integration
+
+
+def test_refusal_reaches_the_page_as_a_sentence(client, model):
+    with open_tab(client, page=True) as tab:
+        tab.receive_json()
+        send_message(tab, "what does this file do?")
+        answer(
+            tab, {"state": "none", "path": "", "other_drive": False, "last_file": ""}
+        )
+        shown = json.dumps(events_until(tab, "reply.ended"))
+
+    assert (
+        "Failed: No file is open. Open the file in a tab, or tell me its path." in shown
+    )
+    assert "NOT_FOUND" not in shown and "none_open" not in shown
+    told = json.dumps(model.requests[1]["messages"])
+    assert "NOT_FOUND" in told and "none_open" in told

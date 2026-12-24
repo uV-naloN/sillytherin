@@ -118,7 +118,7 @@ def test_open_only_as_a_preview_opens_the_editor(service):
 def test_file_that_does_not_exist(service):
     error = refused_before_text(service, FakePage(open=[]), "gone.md")
     assert error.code == ErrorCode.NOT_FOUND
-    assert "workspace_list" in error.message
+    assert "workspace_list" in error.advice
 
 
 def test_background_notebook(service, lab):
@@ -237,15 +237,15 @@ def test_step_title_names_the_file():
 
 def test_last_file_points_to_the_jump(service):
     page = FakePage("", tab={"state": "not_a_file", "last_file": "config.yaml"})
-    message = refusal(service, page, None).message
-    assert "open_file_read" in message and "./config.yaml" in message
-    assert "workspace_read" not in message
+    error = refusal(service, page, None)
+    assert "open_file_read" in error.advice and "./config.yaml" in error.message
+    assert "workspace_read" not in error.advice
 
 
 def test_preview_in_front_points_to_the_jump(service):
     page = FakePage("src/README.md", tab={"state": "preview"})
-    message = refusal(service, page, None).message
-    assert "open_file_read" in message and "./src/README.md" in message
+    error = refusal(service, page, None)
+    assert "open_file_read" in error.advice and "./src/README.md" in error.message
     assert page.ops == ["focused_file"]
 
 
@@ -327,7 +327,7 @@ def test_big_closed_file_is_not_opened(service, lab, monkeypatch):
         ErrorCode.TOO_LARGE,
         {"reason": "too_big_to_open"},
     )
-    assert "workspace_read" in error.message
+    assert "workspace_read" in error.advice
 
 
 def test_picture_made_of_text_is_refused(service, lab):
@@ -450,13 +450,16 @@ def test_sensitive_file_is_opened_after_read(service):
     [f"keys/server{ending}" for ending in SENSITIVE_ENDINGS]
     + [f"{start}.bak" for start in SENSITIVE_STARTS]
     + [f"my-{part}s.txt" for part in SENSITIVE_PARTS]
-    + ["Server.PEM"],
+    + ["Server.PEM"]
+    + ["secrets/config.yaml", "data/My-Passwords/a.csv", "credentials/x/y.txt"],
 )
 def test_names_on_the_sensitive_list(path):
     assert is_sensitive(path) is True
 
 
-@pytest.mark.parametrize("path", ["config.yaml", "keyboard.py", "src/main.py"])
+@pytest.mark.parametrize(
+    "path", ["config.yaml", "keyboard.py", "src/main.py", "keyboards/src/a.py"]
+)
 def test_ordinary_names_are_not_sensitive(path):
     assert is_sensitive(path) is False
 
@@ -470,7 +473,7 @@ def test_closed_hidden_file_is_left_to_workspace_read(service, path):
     page, approval = FakePage(open=[]), Approval(True)
     error = refused_before_text(service, page, path, approval)
     assert error.details == {"reason": "hidden_not_opened"}
-    assert "workspace_read" in error.message
+    assert "workspace_read" in error.advice
     assert approval.asked == []
 
 
@@ -488,3 +491,31 @@ def test_sensitive_file_in_front_asks(service):
     )
     assert approval.asked == ["server.pem"]
     assert page.ops == ["focused_file"]
+
+
+# ---- A sensitive folder asks first · unit
+
+
+@pytest.fixture
+def secrets_folder(lab):
+    (lab / "secrets").mkdir()
+    (lab / "secrets" / "config.yaml").write_text(CONFIG_TEXT)
+
+
+@pytest.mark.usefixtures("secrets_folder")
+def test_file_in_a_sensitive_folder_is_opened_after_read(service):
+    page, approval = FakePage(open=[]), Approval(True)
+    read(service, page, "secrets/config.yaml", approval)
+    assert approval.asked == ["secrets/config.yaml"]
+    assert page.text_request["open"] is True
+
+
+@pytest.mark.usefixtures("secrets_folder")
+def test_skip_keeps_a_sensitive_folder_closed(service):
+    assert_declined(service, FakePage(open=[]), "secrets/config.yaml", "sensitive")
+
+
+@pytest.mark.usefixtures("secrets_folder")
+def test_shortcut_into_a_sensitive_folder_asks(service, lab):
+    (lab / "link").symlink_to("secrets")
+    assert_declined(service, FakePage(open=[]), "link/config.yaml", "sensitive")
