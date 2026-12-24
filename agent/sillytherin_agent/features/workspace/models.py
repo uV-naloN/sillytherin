@@ -83,3 +83,14 @@ class FocusedFile:
     bytes_read: int = 0  # bytes of the shown part; 0 unless truncated
     start_line: int | None = None  # first line shown; None when no range was asked
     ran_past_end: bool = False  # the range asked for lines the file does not have
+
+
+@dataclass(frozen=True)
+class FileEdit:
+    """A change made in an open file, still unsaved; never holds the text."""
+
+    root_label: str
+    path: str  # the normalised relative path, never the host path
+    replaced: int  # places changed
+    line: int  # the first changed line, after the edit
+    unsaved: bool

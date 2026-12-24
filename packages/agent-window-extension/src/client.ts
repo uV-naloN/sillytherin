@@ -20,7 +20,8 @@ export interface IServerEvent {
     | 'edit'
     | 'focused_file'
     | 'focused_file_text'
-    | 'find_open_file';
+    | 'find_open_file'
+    | 'edit_open_file';
   args?: Record<string, unknown>;
   running_reply?: boolean;
   request_id?: string;

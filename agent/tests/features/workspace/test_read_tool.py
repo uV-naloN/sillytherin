@@ -107,6 +107,7 @@ def test_other_tools_unchanged():
         *PREVIOUS_TOOLS,
         "workspace_read",
         "open_file_read",
+        "open_file_edit",
     ]
 
 

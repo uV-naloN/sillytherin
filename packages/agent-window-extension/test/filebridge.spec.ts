@@ -9,6 +9,7 @@ import { Widget } from '@lumino/widgets';
 import {
   ENCODED_MAX_BYTES,
   FileBridge,
+  findPlaces,
   isFileRequest,
   matchesName
 } from '../src/filebridge';
@@ -31,6 +32,7 @@ interface IFakeDocument {
   model: DocumentModel;
   ready: Promise<void>;
   contentsModel: { format: string | null };
+  save: jest.Mock;
 }
 
 function fakeDocument(
@@ -40,12 +42,14 @@ function fakeDocument(
   const model = new DocumentModel();
   model.sharedModel.setSource(options.text ?? 'port: 8080\n');
   model.dirty = false;
+  model.sharedModel.clearUndoHistory(); // as after loading a file
   return {
     path,
     factoryName: options.factory ?? 'text',
     model,
     ready: Promise.resolve(),
-    contentsModel: { format: 'text' }
+    contentsModel: { format: 'text' },
+    save: jest.fn()
   };
 }
 
@@ -97,6 +101,7 @@ function setup(front = fakeDocument('config.yaml'), preview = false) {
     (path: string, ..._: unknown[]): Widget | undefined =>
       open(fakeDocument(path))
   );
+  const revealPosition = jest.fn();
   const bridge = new FileBridge(
     shell as unknown as JupyterFrontEnd.IShell,
     {
@@ -116,7 +121,11 @@ function setup(front = fakeDocument('config.yaml'), preview = false) {
       }
     } as unknown as IDocumentManager,
     {
-      has: (widget: Widget) => editors.has(widget)
+      has: (widget: Widget) => editors.has(widget),
+      find: (matches: (widget: Widget) => boolean) =>
+        [...editors].some(matches)
+          ? { content: { editor: { revealPosition } } }
+          : undefined
     } as unknown as IEditorTracker
   );
   const focus = (widget: Widget | null) => {
@@ -167,6 +176,21 @@ function setup(front = fakeDocument('config.yaml'), preview = false) {
         ['open', openFirst]
       ])
     });
+  const edit = (
+    path: string,
+    oldText: unknown,
+    newText: string,
+    all: unknown = false
+  ) =>
+    bridge.handle({
+      op: 'edit_open_file',
+      args: Object.fromEntries([
+        ['path', path],
+        ['old_text', oldText],
+        ['new_text', newText],
+        ['replace_all', all]
+      ])
+    });
   return {
     front,
     tab,
@@ -175,6 +199,8 @@ function setup(front = fakeDocument('config.yaml'), preview = false) {
     openDocument,
     find,
     jump,
+    edit,
+    revealPosition,
     shell,
     contextForWidget,
     driveName,
@@ -187,9 +213,9 @@ function setup(front = fakeDocument('config.yaml'), preview = false) {
 }
 
 /** `train.ipynb` in front, with `a/config.yaml` open behind it. */
-function setupBehind() {
+function setupBehind(text?: string) {
   const page = setup(fakeDocument('train.ipynb', { factory: 'notebook' }));
-  const config = fakeDocument('a/config.yaml');
+  const config = fakeDocument('a/config.yaml', { text });
   return { ...page, config, configTab: page.open(config) };
 }
 
@@ -200,10 +226,11 @@ async function setupMovedAway() {
   page.bridge.onWorkingFile = offered;
   page.bridge.startReply();
   await page.jump('a/config.yaml');
-  const userTab = page.open(fakeDocument('train.py'));
+  const userFile = fakeDocument('train.py');
+  const userTab = page.open(userFile);
   page.focus(userTab);
   userTab.node.focus();
-  return { ...page, offered, userTab };
+  return { ...page, offered, userFile, userTab };
 }
 
 /** The chat's message box, with the keyboard in it. */
@@ -232,12 +259,16 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+/** The text of a document, unsaved changes included. */
+const sourceOf = (file: IFakeDocument) => file.model.sharedModel.getSource();
+
 const withText = (text: string) => setup(fakeDocument('config.yaml', { text }));
 
 describe('isFileRequest()', () => {
   it('should accept the file operations', () => {
     expect(isFileRequest('focused_file')).toBe(true);
     expect(isFileRequest('focused_file_text')).toBe(true);
+    expect(isFileRequest('edit_open_file')).toBe(true);
     expect(isFileRequest('find_open_file')).toBe(true);
   });
 
@@ -258,6 +289,16 @@ describe('matchesName()', () => {
   it('should match only the whole path when exact', () => {
     expect(matchesName('config.yaml', 'config.yaml', true)).toBe(true);
     expect(matchesName('a/config.yaml', 'config.yaml', true)).toBe(false);
+  });
+});
+
+describe('findPlaces()', () => {
+  it('should return where each place starts', () => {
+    expect(findPlaces('abab', 'ab', false)).toEqual([0, 2]);
+  });
+
+  it('should return nothing without a match', () => {
+    expect(findPlaces('abab', 'x', false)).toEqual([]);
   });
 });
 
@@ -815,6 +856,256 @@ describe('FileBridge', () => {
       const { jump, userTab } = await setupMovedAway();
       await jump('a/config.yaml');
       expect(document.activeElement).toBe(userTab.node);
+    });
+
+    it('should bring the tab to the front and change the text', async () => {
+      const { config, configTab, edit, shell } = setupBehind();
+      expect(await edit('a/config.yaml', 'port: 8080', 'port: 9090')).toEqual({
+        ok: true,
+        result: {
+          state: 'edited',
+          path: 'a/config.yaml',
+          replaced: 1,
+          line: 1,
+          unsaved: true
+        }
+      });
+      expect(sourceOf(config)).toBe('port: 9090\n');
+      expect(shell.activateById).toHaveBeenCalledTimes(1);
+      expect(shell.currentWidget).toBe(configTab);
+    });
+
+    it('should not activate a tab that is in front to edit it', async () => {
+      const { config, configTab, edit, focus, shell } = setupBehind();
+      focus(configTab);
+      await edit('a/config.yaml', '8080', '9090');
+      expect(sourceOf(config)).toBe('port: 9090\n');
+      expect(shell.activateById).not.toHaveBeenCalled();
+    });
+
+    it('should leave the change unsaved', async () => {
+      const { config, edit } = setupBehind();
+      await edit('a/config.yaml', '8080', '9090');
+      expect(config.model.dirty).toBe(true);
+      expect(config.save).not.toHaveBeenCalled();
+    });
+
+    it('should replace several lines at once', async () => {
+      const { config, edit } = setupBehind('a: 1\nb: 2\nc: 3\n');
+      const answer = await edit('a/config.yaml', 'a: 1\nb: 2\n', 'a: 5\n');
+      expect(answer.result).toMatchObject({ state: 'edited', replaced: 1 });
+      expect(sourceOf(config)).toBe('a: 5\nc: 3\n');
+    });
+
+    it('should find text after an emoji', async () => {
+      const { config, edit } = setupBehind('\u{1f600}\nport: 8080\n');
+      const answer = await edit('a/config.yaml', 'port: 8080', 'port: 9090');
+      expect(answer.result).toMatchObject({ line: 2 });
+      expect(sourceOf(config)).toBe('\u{1f600}\nport: 9090\n');
+    });
+
+    it('should fill an empty file', async () => {
+      const { config, edit } = setupBehind('');
+      const answer = await edit('a/config.yaml', '', 'port: 9090\n');
+      expect(answer.result).toMatchObject({ state: 'edited', line: 1 });
+      expect(sourceOf(config)).toBe('port: 9090\n');
+    });
+
+    it('should replace every place when asked', async () => {
+      const { config, edit } = setupBehind('x\nport: 1\nport: 2\nport: 3\n');
+      const answer = await edit('a/config.yaml', 'port', 'server_port', true);
+      expect(answer.result).toMatchObject({ replaced: 3, line: 2 });
+      expect(sourceOf(config)).toBe(
+        'x\nserver_port: 1\nserver_port: 2\nserver_port: 3\n'
+      );
+    });
+
+    it('should keep what the user typed', async () => {
+      const { config, edit } = setupBehind();
+      type(config, 'debug: true\n');
+      await edit('a/config.yaml', '8080', '9090');
+      expect(sourceOf(config)).toBe('port: 9090\ndebug: true\n');
+    });
+
+    it("should edit its file behind the user's tab", async () => {
+      const { config, edit, offered, shell, userFile, userTab } =
+        await setupMovedAway();
+      await edit('a/config.yaml', '8080', '9090');
+      expect(sourceOf(config)).toBe('port: 9090\n');
+      expect(sourceOf(userFile)).toBe('port: 8080\n');
+      expect(shell.activateById).toHaveBeenCalledTimes(1);
+      expect(shell.currentWidget).toBe(userTab);
+      expect(offered).toHaveBeenLastCalledWith('a/config.yaml');
+    });
+
+    it('should keep the keyboard in the chat while editing', async () => {
+      const { edit } = setupBehind();
+      const input = chatInput();
+      await edit('a/config.yaml', '8080', '9090');
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('should scroll to the change', async () => {
+      const { edit, revealPosition } = setupBehind('a\nb\nport: 8080\n');
+      await edit('a/config.yaml', '8080', '9090');
+      expect(revealPosition).toHaveBeenCalledTimes(1);
+      expect(revealPosition).toHaveBeenCalledWith({ line: 2, column: 0 });
+    });
+
+    it('should change nothing when the text is not there', async () => {
+      const { config, edit } = setupBehind();
+      const answer = await edit('a/config.yaml', 'lr: 0.1', 'lr: 0.01');
+      expect(answer.result).toEqual({ state: 'not_found' });
+      expect(sourceOf(config)).toBe('port: 8080\n');
+      expect(config.model.dirty).toBe(false);
+    });
+
+    it('should change nothing when the text is in two places', async () => {
+      const text = 'port: 8080\nport: 8080\n';
+      const { config, edit } = setupBehind(text);
+      const answer = await edit('a/config.yaml', 'port: 8080', 'port: 9090');
+      expect(answer.result).toEqual({ state: 'several', places: 2 });
+      expect(sourceOf(config)).toBe(text);
+    });
+
+    it('should count places that overlap', async () => {
+      const { config, edit } = setupBehind('a\n\n\nb');
+      const answer = await edit('a/config.yaml', '\n\n', '\n');
+      expect(answer.result).toEqual({ state: 'several', places: 2 });
+      expect(sourceOf(config)).toBe('a\n\n\nb');
+    });
+
+    it('should refuse an empty old text in a file with content', async () => {
+      const { config, edit } = setupBehind();
+      const answer = await edit('a/config.yaml', '', 'debug: true\n');
+      expect(answer.result).toEqual({ state: 'not_found' });
+      expect(sourceOf(config)).toBe('port: 8080\n');
+    });
+
+    it('should not change a read-only file', async () => {
+      const { config, edit } = setupBehind();
+      config.model.readOnly = true;
+      const answer = await edit('a/config.yaml', '8080', '9090');
+      expect(answer.result).toEqual({ state: 'read_only' });
+      expect(sourceOf(config)).toBe('port: 8080\n');
+    });
+
+    it('should not open a closed file to edit it', async () => {
+      const { close, configTab, edit, openDocument, shell } = setupBehind();
+      close(configTab);
+      const answer = await edit('a/config.yaml', '8080', '9090');
+      expect(answer.result).toEqual({ state: 'closed' });
+      expect(openDocument).not.toHaveBeenCalled();
+      expect(shell.activateById).not.toHaveBeenCalled();
+    });
+
+    it('should not edit a file open only as a preview', async () => {
+      const { edit, open } = setupBehind();
+      const readme = fakeDocument('README.md');
+      open(readme, false);
+      const answer = await edit('README.md', '8080', '9090');
+      expect(answer.result).toEqual({ state: 'closed' });
+      expect(sourceOf(readme)).toBe('port: 8080\n');
+    });
+
+    it('should change nothing when the tab closes while loading', async () => {
+      const { close, config, configTab, edit } = setupBehind();
+      const loaded = holdLoading(config);
+      const pending = edit('a/config.yaml', '8080', '9090');
+      close(configTab);
+      loaded();
+      expect((await pending).result).toEqual({ state: 'closed' });
+      expect(sourceOf(config)).toBe('port: 8080\n');
+    });
+
+    it('should change nothing when the file was renamed', async () => {
+      const { config, edit } = setupBehind();
+      const loaded = holdLoading(config);
+      const pending = edit('a/config.yaml', '8080', '9090');
+      config.path = 'c.yaml';
+      loaded();
+      expect((await pending).result).toEqual({ state: 'closed' });
+      expect(sourceOf(config)).toBe('port: 8080\n');
+    });
+
+    it('should not overwrite what the user changed meanwhile', async () => {
+      const { config, edit } = setupBehind();
+      const loaded = holdLoading(config);
+      const pending = edit('a/config.yaml', '8080', '9090');
+      config.model.sharedModel.updateSource(6, 10, '7070');
+      loaded();
+      expect((await pending).result).toEqual({ state: 'not_found' });
+      expect(sourceOf(config)).toBe('port: 7070\n');
+    });
+
+    it('should refuse an edit request that is not valid', async () => {
+      const { config, edit, shell } = setupBehind();
+      expect((await edit('a/config.yaml', null, '9090')).ok).toBe(false);
+      expect((await edit('a/config.yaml', '8080', '9090', 'yes')).ok).toBe(
+        false
+      );
+      expect(sourceOf(config)).toBe('port: 8080\n');
+      expect(shell.activateById).not.toHaveBeenCalled();
+    });
+
+    it('should not let the file grow over the limit', async () => {
+      const text = 'a'.repeat(200);
+      const { config, edit } = setupBehind(text);
+      const answer = await edit(
+        'a/config.yaml',
+        'a',
+        'b'.repeat(100_000),
+        true
+      );
+      expect(answer.result).toEqual({ state: 'too_big' });
+      expect(sourceOf(config)).toBe(text);
+    });
+
+    it("should not scroll behind the user's tab", async () => {
+      const { config, edit, revealPosition } = await setupMovedAway();
+      await edit('a/config.yaml', '8080', '9090');
+      expect(sourceOf(config)).toBe('port: 9090\n');
+      expect(revealPosition).not.toHaveBeenCalled();
+    });
+
+    it('should take the change back with one undo', async () => {
+      const { config, edit } = setupBehind();
+      await edit('a/config.yaml', '8080', '9090');
+      config.model.sharedModel.undo();
+      expect(sourceOf(config)).toBe('port: 8080\n');
+    });
+
+    it('should take back every replaced place with one undo', async () => {
+      const { config, edit } = setupBehind('port: 1\nport: 2\nport: 3\n');
+      await edit('a/config.yaml', 'port', 'host', true);
+      expect(sourceOf(config)).toBe('host: 1\nhost: 2\nhost: 3\n');
+      config.model.sharedModel.undo();
+      expect(sourceOf(config)).toBe('port: 1\nport: 2\nport: 3\n');
+    });
+
+    it('should not undo what the user typed just before', async () => {
+      const { config, edit } = setupBehind();
+      type(config, 'debug: true\n');
+      await edit('a/config.yaml', '8080', '9090');
+      config.model.sharedModel.undo();
+      expect(sourceOf(config)).toBe('port: 8080\ndebug: true\n');
+    });
+
+    it('should not merge with what the user types next', async () => {
+      const { config, edit } = setupBehind();
+      await edit('a/config.yaml', '8080', '9090');
+      type(config, 'debug: true\n');
+      config.model.sharedModel.undo();
+      expect(sourceOf(config)).toBe('port: 9090\n');
+    });
+
+    it('should not merge two edits', async () => {
+      const { config, edit } = setupBehind();
+      await edit('a/config.yaml', '8080', '9090');
+      await edit('a/config.yaml', 'port', 'host');
+      expect(sourceOf(config)).toBe('host: 9090\n');
+      config.model.sharedModel.undo();
+      expect(sourceOf(config)).toBe('port: 9090\n');
     });
   });
 

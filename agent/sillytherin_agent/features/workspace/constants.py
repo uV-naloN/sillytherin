@@ -21,6 +21,7 @@ OPEN_MATCHES_MAX = 20  # most open tabs the page reports for one name
 OPEN_MAX_BYTES = (
     10_485_760  # a bigger closed file is not opened in a tab: it could freeze the page
 )
+EDIT_TEXT_MAX_CHARS = 100_000  # longest old or new text of one edit
 # File names that may hold secrets, compared in lower case
 SENSITIVE_ENDINGS = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx")
 SENSITIVE_STARTS = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")

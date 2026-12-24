@@ -155,6 +155,12 @@ class NotebookRequest(ServerEvent):
     type: Literal["notebook.request"] = "notebook.request"
     request_id: str
     op: Literal[
-        "read", "run", "edit", "focused_file", "focused_file_text", "find_open_file"
+        "read",
+        "run",
+        "edit",
+        "focused_file",
+        "focused_file_text",
+        "find_open_file",
+        "edit_open_file",
     ]
     args: dict[str, Any]
