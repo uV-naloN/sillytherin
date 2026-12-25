@@ -52,6 +52,18 @@ class OpenFileEditor(Protocol):
     ) -> FileEdit: ...
 
 
+class NotebookLocator(Protocol):
+    async def locate_notebook(
+        self,
+        project_id: str,
+        page: PageFiles | None,
+        approve_hidden: ApproveHidden,
+        path: str,
+    ) -> str: ...
+
+    def is_secret(self, project_id: str, path: str) -> bool: ...
+
+
 class ApprovalCheck(Protocol):
     def needs_approval(self, project_id: str, path: str) -> str | None: ...
 
@@ -61,10 +73,11 @@ class WorkspaceAccess(
     WorkspaceReader,
     FocusedFileReader,
     OpenFileEditor,
+    NotebookLocator,
     ApprovalCheck,
     Protocol,
 ):
-    """Everything the workspace tools use: list a folder, read a file by path or in its tab, change an open one, and know when to ask."""
+    """Everything the workspace tools use: list a folder, read a file by path or in its tab, change an open one, find an open notebook, and know when to ask."""
 
 
 class WorkspaceToolContext(Protocol):

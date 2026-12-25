@@ -6,6 +6,7 @@ import { ActivityGroup } from './activity';
 import { AgentClient } from './client';
 import { showDownloadNotice } from './downloadtoasts';
 import { type FileBridge, isFileRequest } from './filebridge';
+import { goBeforeRun, goToNotebookButton } from './gotonotebook';
 import type { INotebookAnswer, NotebookBridge } from './notebookbridge';
 import { replay, setShown } from './motion';
 import { ModelPicker } from './modelpicker';
@@ -762,10 +763,14 @@ export class AgentWindow {
         }
       });
     const row = el('div', 'jp-AgentWindow-choices');
+    const { path } = event;
+    const goToNotebook = (target: string, takeKeyboard: boolean) =>
+      this._files?.goToNotebook(target, takeKeyboard) ?? false;
     (event.choices ?? []).forEach((c, i) => {
       const b = el('button', 'jp-AgentWindow-btn', c.label);
       b.dataset.primary = String(i === 0);
       b.addEventListener('click', () => {
+        goBeforeRun(c.id, path, target => goToNotebook(target, false));
         row.querySelectorAll('button').forEach(x => (x.disabled = true));
         this._client.send({
           type: 'ask.answer',
@@ -776,6 +781,11 @@ export class AgentWindow {
       row.append(b);
     });
     body.append(row);
+    if (path) {
+      body.append(
+        goToNotebookButton(this._trans, () => goToNotebook(path, true))
+      );
+    }
     card.append(body);
     card.dataset.choices = JSON.stringify(event.choices ?? []);
     this._messages.append(card);
@@ -814,6 +824,7 @@ export class AgentWindow {
     if (head) {
       head.textContent = this._trans.__('Decision');
     }
+    card.querySelector('.jp-AgentWindow-goToNotebook')?.remove();
     card
       .querySelector('.jp-AgentWindow-choices')
       ?.replaceWith(

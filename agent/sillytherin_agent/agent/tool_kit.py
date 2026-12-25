@@ -64,16 +64,21 @@ KEEP_BOTH_REPLACE_OR_CANCEL = (KEEP_BOTH_CHOICE, REPLACE_CHOICE, CANCEL_CHOICE)
 
 
 async def ask_choice(
-    question: str, choices: tuple[Choice, ...], accepted: Choice
+    question: str,
+    choices: tuple[Choice, ...],
+    accepted: Choice,
+    path: str | None = None,
 ) -> bool:
     """Show the question with its choices; True only when the user picks `accepted`."""
-    return await ask_pick(question, choices) == accepted.id
+    return await ask_pick(question, choices, path=path) == accepted.id
 
 
-async def ask_pick(question: str, choices: tuple[Choice, ...]) -> str | None:
-    """Show the question with its choices; the id the user picks, or None."""
+async def ask_pick(
+    question: str, choices: tuple[Choice, ...], path: str | None = None
+) -> str | None:
+    """Show the question with its choices; the id the user picks, or None. `path` is the notebook it is about."""
     return await this_chat().asker.ask_choice(
-        question, choices, APPROVAL_TIMEOUT_SECONDS
+        question, choices, APPROVAL_TIMEOUT_SECONDS, path
     )
 
 

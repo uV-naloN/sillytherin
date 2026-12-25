@@ -169,6 +169,12 @@ class FakeWorkspace:
 
         return FileEdit(".", path, 1, 1, True)
 
+    async def locate_notebook(self, project_id, page, approve_hidden, path):
+        return path
+
+    def is_secret(self, project_id, path):
+        return False
+
     def needs_approval(self, project_id, path):
         return None
 

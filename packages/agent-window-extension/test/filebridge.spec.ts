@@ -233,6 +233,13 @@ async function setupMovedAway() {
   return { ...page, offered, userFile, userTab };
 }
 
+/** `config.yaml` in front, with `b.ipynb` open behind it. */
+function setupNotebook() {
+  const page = setup();
+  const file = fakeDocument('b.ipynb', { factory: 'notebook' });
+  return { ...page, notebookTab: page.open(file, false) };
+}
+
 /** The chat's message box, with the keyboard in it. */
 function chatInput(): HTMLInputElement {
   const chat = document.createElement('div');
@@ -273,7 +280,7 @@ describe('isFileRequest()', () => {
   });
 
   it('should leave notebook operations to the notebook', () => {
-    for (const op of ['read', 'run', 'edit', 'ownership']) {
+    for (const op of ['read', 'run', 'edit']) {
       expect(isFileRequest(op)).toBe(false);
     }
   });
@@ -1217,6 +1224,120 @@ describe('FileBridge', () => {
       const { bridge, offered } = await setupMovedAway();
       bridge.endReply();
       expect(offered).toHaveBeenLastCalledWith('');
+    });
+  });
+
+  describe('#bringForward()', () => {
+    it('should bring a tab forward and keep the keyboard in the chat', async () => {
+      const { bridge, shell, notebookTab } = setupNotebook();
+      const input = chatInput();
+      await bridge.bringForward(notebookTab);
+      expect(shell.currentWidget).toBe(notebookTab);
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('should leave a tab that is in front', async () => {
+      const { bridge, shell, tab } = setup();
+      await bridge.bringForward(tab);
+      expect(shell.activateById).not.toHaveBeenCalled();
+    });
+
+    it('should make two jumps in order', async () => {
+      const { bridge, shell, focus, notebookTab, open, tabs } = setupNotebook();
+      const other = open(
+        fakeDocument('c.ipynb', { factory: 'notebook' }),
+        false
+      );
+      const offered = jest.fn();
+      bridge.onWorkingFile = offered;
+      shell.activateById.mockImplementation((id: string) => {
+        const widget = tabs.find(each => each.id === id)!;
+        void Promise.resolve().then(() => focus(widget));
+      });
+      await Promise.all([
+        bridge.bringForward(notebookTab),
+        bridge.bringForward(other)
+      ]);
+      expect(shell.activateById.mock.calls).toEqual([
+        [notebookTab.id],
+        [other.id]
+      ]);
+      expect(offered.mock.calls.every(([path]) => path === '')).toBe(true);
+    });
+
+    it('should prepare the tab before it comes forward', async () => {
+      const { bridge, shell, notebookTab } = setupNotebook();
+      const input = chatInput();
+      const prepare = jest.fn(() => {
+        expect(shell.activateById).not.toHaveBeenCalled();
+        notebookTab.node.focus();
+      });
+      await bridge.bringForward(notebookTab, prepare);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(shell.activateById).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('should stay in front when the reply ends', async () => {
+      const { bridge, shell, notebookTab } = setupNotebook();
+      bridge.startReply();
+      await bridge.bringForward(notebookTab);
+      bridge.endReply();
+      expect(shell.currentWidget).toBe(notebookTab);
+    });
+
+    it('should not pull the user back', async () => {
+      const page = await setupMovedAway();
+      const notebook = page.open(
+        fakeDocument('b.ipynb', { factory: 'notebook' }),
+        false
+      );
+      await page.bridge.bringForward(notebook, () => notebook.node.focus());
+      expect(page.shell.currentWidget).toBe(page.userTab);
+      expect(document.activeElement).toBe(page.userTab.node);
+      expect(page.offered).toHaveBeenLastCalledWith('b.ipynb');
+    });
+  });
+
+  describe('#goToNotebook()', () => {
+    it('should go to a notebook on request', async () => {
+      const page = await setupMovedAway();
+      const notebook = page.open(
+        fakeDocument('b.ipynb', { factory: 'notebook' }),
+        false
+      );
+      expect(page.bridge.goToNotebook('b.ipynb')).toBe(true);
+      expect(page.shell.currentWidget).toBe(notebook);
+      expect(document.activeElement).toBe(notebook.node);
+      await page.bridge.bringForward(page.configTab);
+      expect(page.shell.currentWidget).toBe(page.configTab);
+    });
+
+    it('should leave the keyboard out of the notebook for a run', async () => {
+      const { bridge, shell, notebookTab } = setupNotebook();
+      const run = document.createElement('button');
+      chatInput().after(run);
+      run.focus();
+      expect(bridge.goToNotebook('b.ipynb', false)).toBe(true);
+      run.disabled = true;
+      await nextTask();
+      await nextTask();
+      expect(shell.currentWidget).toBe(notebookTab);
+      expect(notebookTab.node.contains(document.activeElement)).toBe(false);
+    });
+
+    it('should not go to a closed notebook', () => {
+      const { bridge, close, shell, tab, notebookTab } = setupNotebook();
+      close(notebookTab);
+      expect(bridge.goToNotebook('b.ipynb')).toBe(false);
+      expect(shell.currentWidget).toBe(tab);
+    });
+
+    it('should not go to the text of a notebook', () => {
+      const { bridge, open, shell, tab } = setup();
+      open(fakeDocument('b.ipynb'));
+      expect(bridge.goToNotebook('b.ipynb')).toBe(false);
+      expect(shell.currentWidget).toBe(tab);
     });
   });
 });

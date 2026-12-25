@@ -36,12 +36,14 @@ from sillytherin_agent.features.workspace.exceptions import (
     no_page_error,
     none_open_error,
     not_a_file_error,
+    not_a_notebook_error,
     not_a_text_file_error,
     not_editable_error,
     not_in_editor_error,
     not_on_disk_error,
     not_open_error,
     notebook_in_front_error,
+    notebook_not_open_error,
     outside_folder_error,
     preview_error,
     read_declined_error,
@@ -70,6 +72,7 @@ from sillytherin_agent.features.workspace.rules import (
     file_type,
     is_hidden,
     is_inside,
+    is_notebook,
     is_sensitive,
     looks_like_text,
     matches_pattern,
@@ -323,8 +326,8 @@ class WorkspaceFiles:
 
     def _check_closed(self, found: "_ResolvedPath") -> None:
         """Refuse a file that should not be opened in a tab; reads only its first bytes."""
-        if found.relative.lower().endswith(".ipynb"):
-            raise named_notebook_error(found.relative)
+        if is_notebook(found.relative):
+            raise notebook_not_open_error(found.relative)
         if is_hidden(found.relative):
             raise hidden_not_opened_error(found.relative)
         try:
@@ -484,6 +487,36 @@ class WorkspaceFiles:
             tab.path, old_text, new_text, replace_all
         )
         return FileEdit(found.root.label, found.relative, replaced, line, unsaved)
+
+    async def locate_notebook(
+        self,
+        project_id: str,
+        page: PageFiles | None,
+        approve_hidden: ApproveHidden,
+        path: str,
+    ) -> str:
+        """The path of an open notebook as the page knows it; moves nothing."""
+        if page is None:
+            raise no_page_error()
+        if self._lab_dir is None:
+            raise no_folder_error()
+        tab, in_editor = await self._choose_open(project_id, page, path)
+        if tab.state != "notebook" and not is_notebook(tab.path):
+            raise not_a_notebook_error(tab.path)
+        if tab.state == "text" and not in_editor:  # no tab has it
+            raise notebook_not_open_error(tab.path)
+        found = await asyncio.to_thread(self._locate, project_id, tab.path, path)
+        risk = _read_risk(found)
+        if risk and not await approve_hidden(found.relative):
+            raise read_declined_error(risk, found.relative)
+        return tab.path
+
+    def is_secret(self, project_id: str, path: str) -> bool:
+        """Whether the path is hidden or sensitive; judged by its name alone outside the folder."""
+        try:
+            return _read_risk(self._resolve(project_id, path)) is not None
+        except WorkspaceError:
+            return is_hidden(path) or is_sensitive(path)
 
     def list_folder(
         self, project_id: str, path: str = "", pattern: str = ""

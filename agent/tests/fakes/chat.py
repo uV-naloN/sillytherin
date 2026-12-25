@@ -75,11 +75,17 @@ class FakeAsker:
 
     answer: str | None
     asked: list[tuple[str, list[Choice]]] = field(default_factory=list)
+    paths: list[str | None] = field(default_factory=list)
 
     async def ask_choice(
-        self, markdown: str, choices: Sequence[Choice], timeout_seconds: int
+        self,
+        markdown: str,
+        choices: Sequence[Choice],
+        timeout_seconds: int,
+        path: str | None = None,
     ) -> str | None:
         self.asked.append((markdown, list(choices)))
+        self.paths.append(path)
         return self.answer
 
 

@@ -307,7 +307,7 @@ def test_file_of_exactly_the_limit_is_opened(service, lab, monkeypatch):
 def test_closed_notebook_is_not_opened(service, lab):
     (lab / "a.ipynb").write_text("{}")
     error = refused_before_text(service, FakePage(open=[]), "a.ipynb")
-    assert (error.code, error.details) == (ErrorCode.NOT_TEXT, {"reason": "notebook"})
+    assert error.details == {"reason": "notebook_not_open"}
 
 
 def test_closed_shortcut_to_outside_is_not_opened(service):

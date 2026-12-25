@@ -8,7 +8,11 @@ import type {
   JupyterFrontEnd,
   JupyterFrontEndPlugin
 } from '@jupyterlab/application';
-import { ICommandPalette, IThemeManager } from '@jupyterlab/apputils';
+import {
+  ICommandPalette,
+  ISessionContextDialogs,
+  IThemeManager
+} from '@jupyterlab/apputils';
 import { IDocumentManager } from '@jupyterlab/docmanager';
 import { IEditorTracker } from '@jupyterlab/fileeditor';
 import { INotebookTracker } from '@jupyterlab/notebook';
@@ -30,7 +34,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     INotebookTracker,
     IThemeManager,
     IDocumentManager,
-    IEditorTracker
+    IEditorTracker,
+    ISessionContextDialogs
   ],
   autoStart: true,
   activate: (
@@ -41,7 +46,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     notebooks: INotebookTracker | null,
     themes: IThemeManager | null,
     documents: IDocumentManager | null,
-    editors: IEditorTracker | null
+    editors: IEditorTracker | null,
+    dialogs: ISessionContextDialogs | null
   ) => {
     const trans = translator.load('jupyterlab');
     if (themes) {
@@ -62,9 +68,20 @@ const plugin: JupyterFrontEndPlugin<void> = {
         const { AgentWindow } = await import('./window');
         const { NotebookBridge } = await import('./notebookbridge');
         const { FileBridge } = await import('./filebridge');
+        const files =
+          documents && editors
+            ? new FileBridge(app.shell, documents, editors)
+            : undefined;
         const agent = new AgentWindow(
           trans,
-          notebooks ? new NotebookBridge(notebooks, app.commands) : undefined,
+          notebooks
+            ? new NotebookBridge(
+                notebooks,
+                app.commands,
+                files,
+                dialogs ?? undefined
+              )
+            : undefined,
           themes
             ? {
                 isDark: () => !!themes.theme && !themes.isLight(themes.theme),
@@ -74,9 +91,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
                   )
               }
             : undefined,
-          documents && editors
-            ? new FileBridge(app.shell, documents, editors)
-            : undefined
+          files
         );
         const apply = () => {
           const url = new URL(setting.get('serverUrl').composite as string);

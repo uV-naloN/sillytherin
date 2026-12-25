@@ -19,6 +19,7 @@ from sillytherin_agent.agent.tool_kit import (
     NonBlankText,
     ToolArguments,
     ask_choice,
+    shorten,
 )
 from sillytherin_agent.features.notebook import rules as notebook_rules
 from sillytherin_agent.features.notebook.service import NotebookRunOutcome
@@ -26,10 +27,16 @@ from sillytherin_agent.features.notebook.tools.protocols import (
     NotebookAccess,
     NotebookToolContext,
 )
+from sillytherin_agent.features.notebook.tools.target import (
+    NOTEBOOK_PATH_MAX_CHARS,
+    NotebookPath,
+    approved,
+    choose_notebook,
+    in_notebook,
+)
 from sillytherin_agent.shared.errors import CellCompilationError, WorkspaceError
 
 DECLINED = "User declined to run this code."
-NOT_ASSISTANT_CELL = "corrects a cell you wrote or changed"
 
 
 def undescribed_named_in(
@@ -58,14 +65,18 @@ def remember_looks(code: str, services: NotebookToolContext) -> None:
 
 
 def step_title(args: dict) -> str:
-    return "Notebook: run code"
+    path = args.get("path")
+    return in_notebook("Notebook: run code in" if path else "Notebook: run code", args)
 
 
-async def ask_approval(code: str, reasons: list[str]) -> bool:
+async def ask_approval(code: str, reasons: list[str], path: str | None = None) -> bool:
     """Show code + reasons with Run / Skip; False on Skip or timeout."""
+    # a backtick in the name would end up as the start of a code block
+    name = shorten(path or "", NOTEBOOK_PATH_MAX_CHARS).replace("`", "'")
+    where = f" in ./{name}" if path else ""
     why = "\n".join(f"- {r}" for r in reasons) or "- automatic running is turned off"
-    question = f"The assistant wants to run this code:\n\n```python\n{code}\n```\n\n**Asking because it:**\n{why}"
-    return await ask_choice(question, RUN_OR_SKIP, RUN_CHOICE)
+    question = f"The assistant wants to run this code{where}:\n\n```python\n{code}\n```\n\n**Asking because it:**\n{why}"
+    return await ask_choice(question, RUN_OR_SKIP, RUN_CHOICE, path)
 
 
 def needs_card(reasons: list[str], users_notebook: bool) -> bool:
@@ -97,6 +108,7 @@ class NotebookRunArguments(ToolArguments):
     code: NonBlankText = Field(
         description="Python code to run in the current project's notebook."
     )
+    path: NotebookPath = None
 
 
 @tool(
@@ -107,10 +119,13 @@ class NotebookRunArguments(ToolArguments):
 async def notebook_run(
     code: str,
     runtime: ToolRuntime[NotebookToolContext],
+    path: str | None = None,
     *,
     notebook: NotebookAccess | None = None,
 ) -> tuple[str, str | NotebookRunOutcome]:
     """Run Python code in the user's project notebook.
+
+    In JupyterLab, path brings that open notebook to the front. When it is unclear which notebook the user means, ask the user.
 
     The Jupyter kernel has numpy, pandas and matplotlib; files live in the working folder. Variables persist
     between runs. Code is added as a new cell. Returns the printed output, the last value or the error.
@@ -127,15 +142,17 @@ async def notebook_run(
     report the blocker.
     """
     services = runtime.context
+    target = await choose_notebook(services, notebook, path)
     risk_reasons = card_reasons(code, services)
     needs_user_approval = needs_card(
         risk_reasons, getattr(services, "users_notebook", False)
     )
-    if needs_user_approval and not await services.approve_run(code, risk_reasons):
+    if needs_user_approval and not await approved(
+        services, code, risk_reasons, target.path
+    ):
         return DECLINED, f"```python\n{code}\n```\n\nSkipped."
-    notebook_service = notebook if notebook is not None else services.notebook
     try:
-        result = await notebook_service.run_for_model(services.project_id, code)
+        result = await target.notebook.run_for_model(services.project_id, code)
     except CellCompilationError as error:
         return compilation_failure_result(error)
     except WorkspaceError as error:
