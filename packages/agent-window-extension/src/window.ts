@@ -190,15 +190,10 @@ export class AgentWindow {
     const header = el('div', 'jp-AgentWindow-header');
     const mark = el('span', 'jp-AgentWindow-mark');
     mark.append(logo(22, 'st-mark-22'));
-    header.append(
-      mark,
-      el('span', 'jp-AgentWindow-title', this._trans.__('Agent'))
-    );
-    this._state = el(
-      'span',
-      'jp-AgentWindow-state',
-      this._trans.__('Connecting')
-    );
+    header.append(mark);
+    this._state = el('span', 'jp-AgentWindow-state');
+    this._state.setAttribute('role', 'img');
+    this._labelState(this._trans.__('Connecting'));
     header.append(this._state, el('span', 'jp-AgentWindow-spacer'));
     header.append(
       this._iconButton(this._trans.__('Chat history'), ICONS.history, () =>
@@ -516,15 +511,22 @@ export class AgentWindow {
 
   // ---- connection and events
 
+  /** Say what the dot means, on hover and to screen readers. */
+  private _labelState(label: string): void {
+    this._state.title = label;
+    this._state.setAttribute('aria-label', label);
+  }
+
   private _setState(state: ConnectionState): void {
     this._connected = state === 'open';
     this._state.dataset.state = state;
-    this._state.textContent =
+    this._labelState(
       state === 'open'
         ? this._trans.__('Connected')
         : state === 'connecting'
           ? this._trans.__('Connecting')
-          : this._trans.__('Offline');
+          : this._trans.__('Offline')
+    );
     if (state === 'closed') {
       delete this._messages.dataset.switching;
       this._replying = false;

@@ -187,30 +187,9 @@
   transform: rotate(-8deg) scale(1.06);
 }
 
-.jp-AgentWindow-title {
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
 .jp-AgentWindow-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  border: 1px solid var(--aw-border);
-  border-radius: 999px;
-  font-size: var(--jp-ui-font-size0);
-  color: var(--aw-mfg);
-  transition:
-    color var(--aw-med) ease-out,
-    border-color var(--aw-med) ease-out;
-}
-
-.jp-AgentWindow-state::before {
-  content: '';
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   color: var(--aw-warn);
   background: currentcolor;
@@ -218,17 +197,12 @@
   animation: jp-AgentWindow-ping 1.2s ease-out infinite;
 }
 
-.jp-AgentWindow-state[data-state='open']::before {
-  color: var(--aw-ok);
-  animation: jp-AgentWindow-ping 0.9s ease-out 2;
+/* only a problem with the connection is worth a dot */
+.jp-AgentWindow-state[data-state='open'] {
+  display: none;
 }
 
 .jp-AgentWindow-state[data-state='closed'] {
-  border-color: color-mix(in srgb, var(--aw-error) 40%, transparent);
-  color: var(--aw-error);
-}
-
-.jp-AgentWindow-state[data-state='closed']::before {
   color: var(--aw-error);
   animation: none;
 }
