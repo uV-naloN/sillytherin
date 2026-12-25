@@ -27,16 +27,20 @@ NOT_EDITABLE_ADVICE = "Do not change it another way."
 NO_PAGE_MESSAGE = "This chat is not connected to JupyterLab, so I can't see your open files. Use the chat inside JupyterLab."
 NO_FOLDER_MESSAGE = "I was started without an open folder, so I can't read or edit open files. Start me again with a folder."
 LAST_FILE_MESSAGE = "The tab in front is not a file. The last file you worked in is ./{name}, and I can read that one."
-LAST_FILE_ADVICE = "Read it with open_file_read and that path (notebook_read for a notebook), and tell the user which file you read."
+LAST_FILE_ADVICE = "Read it with open_file_read and that path (notebook_read with that path for a notebook), and tell the user which file you read."
 NOT_A_FILE_MESSAGE = "The tab in front is not a file. Tell me which file you mean."
 NOTEBOOK_IN_FRONT_MESSAGE = (
     "The tab in front is a notebook. I read notebooks with a separate tool."
 )
 NOTEBOOK_IN_FRONT_ADVICE = "Use notebook_read for it."
-NAMED_NOTEBOOK_MESSAGE = (
-    "{name} is a notebook. Open it or click its tab, and I can read it there."
+NOTEBOOK_NOT_OPEN_MESSAGE = (
+    "{name} is not open in a tab. Open it in a tab, then ask me again."
 )
-NAMED_NOTEBOOK_ADVICE = "When it is in front, use notebook_read."
+NOTEBOOK_NOT_OPEN_ADVICE = "Do not work in another notebook instead."
+NOT_A_NOTEBOOK_MESSAGE = "{name} is not a notebook."
+NOT_A_NOTEBOOK_ADVICE = "Use open_file_read or open_file_edit for it."
+NAMED_NOTEBOOK_MESSAGE = "{name} is a notebook. I read notebooks with a separate tool."
+NAMED_NOTEBOOK_ADVICE = "Use notebook_read with this path."
 PREVIEW_MESSAGE = (
     "./{name} is open only as a preview. I can open it in the editor and read it."
 )
@@ -218,6 +222,26 @@ def named_notebook_error(path: str) -> WorkspaceError:
         NAMED_NOTEBOOK_MESSAGE.format(name=shown_name(path)),
         {"reason": "notebook"},
         advice=NAMED_NOTEBOOK_ADVICE,
+    )
+
+
+def notebook_not_open_error(path: str) -> WorkspaceError:
+    """No tab has the notebook, and the notebook tools do not open one."""
+    return WorkspaceError(
+        ErrorCode.NOT_FOUND,
+        NOTEBOOK_NOT_OPEN_MESSAGE.format(name=shown_name(path)),
+        {"reason": "notebook_not_open"},
+        advice=NOTEBOOK_NOT_OPEN_ADVICE,
+    )
+
+
+def not_a_notebook_error(path: str) -> WorkspaceError:
+    """A notebook tool was given another kind of file."""
+    return WorkspaceError(
+        ErrorCode.BAD_TYPE,
+        NOT_A_NOTEBOOK_MESSAGE.format(name=shown_name(path)),
+        {"reason": "not_a_notebook"},
+        advice=NOT_A_NOTEBOOK_ADVICE,
     )
 
 

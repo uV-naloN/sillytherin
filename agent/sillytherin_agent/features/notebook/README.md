@@ -13,4 +13,6 @@ The project notebook: editing cells, running them in a per-project Docker kernel
 
 **Uses:** datasets, projects. **Tests:** `tests/features/notebook/`.
 
-**Approval in JupyterLab:** a run or correction shows the card only when the code check finds something, automatic running is off, or the cell is not the assistant's own unedited text (`PageNotebook.assistant_owns` asks the page). Any cell can still be corrected after the card.
+**Approval in JupyterLab:** a run or correction shows the card only when the code check finds something or automatic running is off. Any code cell can be corrected, also one the user wrote.
+
+**Several notebooks in JupyterLab:** `OpenNotebooks` picks the notebook of each step in a reply, by its name or because it is in front, and `tools/target.py` hands it to the tool. A step without a name is refused when another notebook than the one used before is in front, so the assistant asks instead of guessing. Hidden and sensitive notebooks need the user's yes once per reply.

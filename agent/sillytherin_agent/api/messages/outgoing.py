@@ -84,6 +84,7 @@ class AskOpened(ServerEvent):
     ask_id: str
     markdown: str
     choices: list[Choice]
+    path: str | None = None  # the notebook the code would run in
 
 
 class KaggleDownloadAskOpened(AskOpened):

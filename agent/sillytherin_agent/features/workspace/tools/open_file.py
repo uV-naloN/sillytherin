@@ -77,7 +77,7 @@ async def open_file_read(
 
     Without path it reads the file in front: "this file" or "the open file". With path it brings that file to the front,
     opening it in the editor when needed, so the user sees what you read. To look through many files, use workspace_read,
-    which reads the saved copy without opening tabs. For the notebook in front, use notebook_read. Without a range it
+    which reads the saved copy without opening tabs. For a notebook, use notebook_read. Without a range it
     returns the file from its first line up to the size limit, and says so when the file was cut; tell the user. To read a
     chosen part, give start_line and end_line (counting from 1, both included): every returned line starts with its number.
     When the tab in front is not a file, the answer names the last file the user worked in. When several files match, ask

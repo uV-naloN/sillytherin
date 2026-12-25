@@ -58,9 +58,13 @@ class UserPromptPort(Protocol):
     """A Run / Skip style prompt in the chat."""
 
     async def ask_choice(
-        self, markdown: str, choices: Sequence[Choice], timeout_seconds: int
+        self,
+        markdown: str,
+        choices: Sequence[Choice],
+        timeout_seconds: int,
+        path: str | None = None,
     ) -> str | None:
-        """The id of the clicked choice, or None when nobody answered in time."""
+        """The id of the clicked choice, or None when nobody answered in time. `path` is the notebook the question is about."""
         ...
 
 

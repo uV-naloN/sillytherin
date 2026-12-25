@@ -15,3 +15,5 @@ The folder the user works in, as the assistant sees it: the folder JupyterLab is
 `open_file_edit` replaces exact text in a file open in an editor tab, as one undo step. It never saves; JupyterLab's autosave may. Only hidden and sensitive files ask first, on every edit.
 
 **Uses:** projects. **Tests:** `tests/features/workspace/`.
+
+`WorkspaceFiles.locate_notebook` finds the open notebook that a name means, for the notebook tools. It reads nothing and never opens a closed one.

@@ -7,7 +7,7 @@ import type { DocumentRegistry } from '@jupyterlab/docregistry';
 import type { IEditorTracker } from '@jupyterlab/fileeditor';
 import type { Widget } from '@lumino/widgets';
 import type { INotebookAnswer, INotebookRequest } from './notebookbridge';
-import { RequestError } from './notebookbridge';
+import { closing, RequestError } from './notebookbridge';
 
 /** Sent instead of an unexpected error, whose text may hold paths. */
 const UNEXPECTED_ERROR =
@@ -265,13 +265,6 @@ function endUndoStep(model: object): void {
   }
 }
 
-/** Resolves when the tab is closed. */
-function closing(widget: Widget): Promise<void> {
-  return new Promise(resolve => {
-    widget.disposed.connect(() => resolve());
-  });
-}
-
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
@@ -319,6 +312,32 @@ export class FileBridge {
     if (this._working) {
       this._shell.activateById(this._working.id);
     }
+  }
+
+  /**
+   * Make a tab the agent's, in front unless the user left it. One jump at a
+   * time. `prepare` may move the keyboard, which is given back.
+   */
+  bringForward(widget: Widget, prepare?: () => void): Promise<void> {
+    const jump = this._jumping.then(() => this._bring(widget, prepare));
+    this._jumping = jump.catch(() => undefined);
+    return jump;
+  }
+
+  /** The user asked to see this notebook; false when no tab has it. */
+  goToNotebook(path: string, takeKeyboard = true): boolean {
+    const widget = this._tabOf(path, 'notebook');
+    if (!widget) {
+      return false;
+    }
+    this._userLeft = false;
+    if (takeKeyboard) {
+      this._workIn(widget);
+      this._shell.activateById(widget.id);
+    } else {
+      void this.bringForward(widget);
+    }
+    return true;
   }
 
   /** Run one request; never throws: a refusal is an answer with `ok: false`. */
@@ -546,7 +565,7 @@ export class FileBridge {
     path: string,
     open: boolean
   ): Promise<DocumentRegistry.Context | ITabClosed | INotText> {
-    let widget = this._editorOf(path);
+    let widget = this._tabOf(path, 'text');
     const opened = !widget;
     if (!widget) {
       if (!open) {
@@ -580,58 +599,44 @@ export class FileBridge {
       }
       return { state: 'closed' };
     }
-    this._workIn(widget);
-    if (!this._userLeft && this._shell.currentWidget !== widget) {
-      await this._activate(widget);
-    }
+    await this.bringForward(widget);
     return context;
   }
 
-  /** The editor tab of `path`, the one in front first. */
-  private _editorOf(path: string): Widget | null {
-    const editors = this._tabs().filter(widget => {
+  /** The tab that shows `path` as an editor or a notebook, the one in front first. */
+  private _tabOf(path: string, state: 'text' | 'notebook'): Widget | null {
+    const found = this._tabs().filter(widget => {
       const context = this._documents.contextForWidget(widget);
-      return (
-        context?.path === path && this._stateOf(widget, context) === 'text'
-      );
+      return context?.path === path && this._stateOf(widget, context) === state;
     });
     return (
-      editors.find(widget => widget === this._shell.currentWidget) ??
-      editors[0] ??
+      found.find(widget => widget === this._shell.currentWidget) ??
+      found[0] ??
       null
     );
+  }
+
+  private async _bring(widget: Widget, prepare?: () => void): Promise<void> {
+    if (widget.isDisposed) {
+      return;
+    }
+    this._workIn(widget);
+    if (!this._userLeft && this._shell.currentWidget !== widget) {
+      await this._activate(widget, prepare);
+    } else if (prepare && !widget.node.contains(document.activeElement)) {
+      await this._keepKeyboard(widget, prepare, true);
+    }
   }
 
   /**
    * Bring a tab to the front, and keep the keyboard in the chat, or nowhere
    * when it was elsewhere, so typing never lands in the file.
    */
-  private async _activate(widget: Widget): Promise<void> {
-    const before = document.activeElement;
-    const chat =
-      before instanceof HTMLElement && before.closest('.jp-AgentWindow')
-        ? before
-        : null;
-    const giveBack = () => {
-      const focused = document.activeElement;
-      if (!(focused instanceof HTMLElement) || !widget.node.contains(focused)) {
-        return;
-      }
-      if (chat?.isConnected) {
-        chat.focus({ preventScroll: true });
-      } else {
-        focused.blur();
-      }
-    };
-    // JupyterLab focuses the tab in several steps, all before the next task.
-    widget.node.addEventListener('focusin', giveBack);
-    try {
+  private async _activate(widget: Widget, prepare?: () => void): Promise<void> {
+    await this._keepKeyboard(widget, () => {
+      prepare?.();
       this._shell.activateById(widget.id);
-      await new Promise(resolve => window.setTimeout(resolve));
-      giveBack();
-    } finally {
-      widget.node.removeEventListener('focusin', giveBack);
-    }
+    });
     this._unfocused = this._shell.currentWidget === widget ? null : widget;
     if (this._unfocused) {
       // A window in the background gets no focus events, so JupyterLab still
@@ -645,6 +650,44 @@ export class FileBridge {
         },
         { once: true }
       );
+    }
+  }
+
+  /**
+   * Take the keyboard back from the tab during `change`. It returns to the
+   * chat, or with `anywhere` to wherever it was.
+   */
+  private async _keepKeyboard(
+    widget: Widget,
+    change: () => void,
+    anywhere = false
+  ): Promise<void> {
+    const before = document.activeElement;
+    const owner =
+      before instanceof HTMLElement &&
+      before !== document.body &&
+      (anywhere || before.closest('.jp-AgentWindow'))
+        ? before
+        : null;
+    const giveBack = () => {
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || !widget.node.contains(focused)) {
+        return;
+      }
+      owner?.focus({ preventScroll: true });
+      // The owner can be gone or disabled by now, like a pressed Run button.
+      if (document.activeElement === focused) {
+        focused.blur();
+      }
+    };
+    // JupyterLab focuses the tab in several steps, all before the next task.
+    widget.node.addEventListener('focusin', giveBack);
+    try {
+      change();
+      await new Promise(resolve => window.setTimeout(resolve));
+      giveBack();
+    } finally {
+      widget.node.removeEventListener('focusin', giveBack);
     }
   }
 
@@ -722,6 +765,8 @@ export class FileBridge {
   private _working: Widget | null = null;
   /** The tab brought to the front while the window was in the background. */
   private _unfocused: Widget | null = null;
+  /** The last jump, so the next one waits for it. */
+  private _jumping: Promise<void> = Promise.resolve();
   /** Whether the user left the agent's file, which ends jumps in this reply. */
   private _userLeft = false;
 }

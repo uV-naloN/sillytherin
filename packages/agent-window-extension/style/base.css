@@ -412,6 +412,10 @@
     transform var(--aw-med) var(--aw-spring);
 }
 
+.jp-AgentWindow-goToNotebook {
+  margin-top: 8px;
+}
+
 .jp-AgentWindow-btn:hover:not(:disabled) {
   background: var(--aw-muted);
 }

@@ -9,6 +9,7 @@ from sillytherin_agent.api.chats.page_bridge import PageBridge
 from sillytherin_agent.features.notebook.service.page_notebook import (
     INSTALL_FAILED_LINE,
     RERUN_NEEDED_LINE,
+    OpenNotebooks,
     PageNotebook,
 )
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
@@ -279,50 +280,6 @@ def test_no_line_without_findings():
     assert text_for("x = 1", rerun_needed=True) == MISSING_TEXT
 
 
-# ---- Asking the page who owns a cell · unit
-# Baseline: Given PageNotebook(call) that records (op, args) and answers {"assistant_unedited": true}
-
-
-def ownership_for(answer):
-    """What `assistant_owns` returns for the page's answer (an exception is raised by the page call)."""
-    calls = []
-
-    async def call(op, args):
-        calls.append((op, args))
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-    return run(PageNotebook(call).assistant_owns("9c1e")), calls
-
-
-def test_asks_the_page_who_owns_a_cell():
-    owned, calls = ownership_for({"assistant_unedited": True})
-    assert calls == [("ownership", {"cell_id": "9c1e"})]
-    assert owned is True
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        {},
-        {"assistant_unedited": "yes"},
-        {"assistant_unedited": 1},
-        {"assistant_unedited": None},
-    ],
-)
-def test_only_true_means_owned(answer):
-    owned, _ = ownership_for(answer)
-    assert owned is False
-
-
-def test_failed_page_call_means_not_owned():
-    owned, _ = ownership_for(
-        WorkspaceError(ErrorCode.NOT_FOUND, "JupyterLab is not connected.")
-    )
-    assert owned is False
-
-
 # ---- Transport · unit
 
 
@@ -357,3 +314,154 @@ def test_an_unknown_request_is_never_sent():
     with pytest.raises(ValidationError):
         run(quick_bridge(outbox).call("delete_file", {}))
     assert outbox.sent == []
+
+
+# ---- The notebook a reply works in · unit
+# Baseline: Given b.ipynb found by name and in front, and a page that answers for the notebook it was asked about,
+# When b.ipynb is chosen, Then every request names it
+
+
+class Reply:
+    """One reply: `front` is the notebook in front, `refusal` what finding one by name raises."""
+
+    def __init__(self) -> None:
+        self.calls, self.located = [], []
+        self.front, self.refusal = "b.ipynb", None
+
+        async def locate(path, _approve):
+            self.located.append(path)
+            if self.refusal is not None:
+                raise self.refusal
+            return "b.ipynb"
+
+        async def in_front():
+            return self.front
+
+        async def approve(_path):
+            raise AssertionError("no question expected")
+
+        self.notebooks = OpenNotebooks(
+            PageNotebook(self.call), locate, approve, in_front, lambda _path: False
+        )
+
+    async def call(self, op, args):
+        self.calls.append((op, args))
+        return {"path": args["path"]} if "path" in args else {}
+
+    def choose(self, path=None):
+        return run(self.notebooks.choose(path))
+
+    def refused(self, path=None) -> WorkspaceError:
+        with pytest.raises(WorkspaceError) as caught:
+            self.choose(path)
+        assert self.calls == []
+        return caught.value
+
+
+NOT_OPEN = WorkspaceError(
+    ErrorCode.NOT_FOUND, "not open", {"reason": "notebook_not_open"}
+)
+
+
+def test_read_asks_for_the_chosen_notebook():
+    reply = Reply()
+    run(reply.choose("b.ipynb").read_for_model("p"))
+    assert reply.calls == [("read", {"path": "b.ipynb"})]
+
+
+def test_run_and_edit_name_it_too():
+    reply = Reply()
+    notebook = reply.choose("b.ipynb")
+    ran = run(notebook.run_for_model("p", "x = 1"))
+    corrected = run(notebook.edit_failed_cell_for_model("p", "c1", "x = 1", 1))
+    assert [(op, args["path"]) for op, args in reply.calls] == [
+        ("run", "b.ipynb"),
+        ("edit", "b.ipynb"),
+    ]
+    assert ran.startswith("Notebook: ./b.ipynb\n")
+    assert corrected.startswith("Notebook: ./b.ipynb\n")
+
+
+def test_first_step_takes_the_notebook_in_front():
+    reply = Reply()
+    reply.front = "a.ipynb"
+    assert reply.choose().path == "a.ipynb"
+    assert reply.located == []
+
+
+def test_no_name_means_the_one_still_in_front():
+    reply = Reply()
+    reply.choose("b.ipynb")
+    assert reply.choose().path == "b.ipynb"
+    assert reply.located == ["b.ipynb"]
+
+
+def test_nothing_to_choose():
+    reply = Reply()
+    reply.front = ""
+    assert reply.choose() is None
+    without_page = OpenNotebooks(None, None, None, None, None)
+    assert run(without_page.choose(None)) is None
+
+
+def test_without_a_choice_requests_are_unchanged():
+    reply = Reply()
+    notebook = PageNotebook(reply.call)
+    run(notebook.read_for_model("p"))
+    text = run(notebook.run_for_model("p", "x = 1"))
+    assert all("path" not in args for _op, args in reply.calls)
+    assert "Notebook:" not in text
+
+
+def test_answer_from_another_notebook_is_refused():
+    async def call(_op, _args):
+        return {"path": "a.ipynb"}
+
+    with pytest.raises(WorkspaceError) as caught:
+        run(PageNotebook(call, "b.ipynb").run_for_model("p", "x = 1"))
+    assert caught.value.code == ErrorCode.BAD_PAYLOAD
+
+
+def test_failed_choice_keeps_the_earlier_one():
+    reply = Reply()
+    reply.choose("b.ipynb")
+    reply.refusal = NOT_OPEN
+    reply.refused("c.ipynb")
+    assert reply.choose().path == "b.ipynb"
+
+
+def test_no_name_with_another_in_front_is_refused():
+    reply = Reply()
+    reply.choose("b.ipynb")
+    reply.front = "a.ipynb"
+    error = reply.refused()
+    assert error.details == {
+        "reason": "which_notebook",
+        "open_files": ["./b.ipynb", "./a.ipynb"],
+    }
+    assert "do not guess" in error.advice
+
+
+def test_no_name_without_a_notebook_in_front_is_refused():
+    reply = Reply()
+    reply.choose("b.ipynb")
+    reply.front = ""
+    error = reply.refused()
+    assert error.message == "Do you mean b.ipynb? Nothing was read or changed."
+    assert error.details["open_files"] == ["./b.ipynb"]
+
+
+def test_first_notebook_is_remembered():
+    reply = Reply()
+    reply.front = "a.ipynb"
+    reply.choose()
+    reply.front = "b.ipynb"
+    assert reply.refused().details["reason"] == "which_notebook"
+
+
+def test_deleted_notebook_is_not_offered():
+    reply = Reply()
+    reply.choose("b.ipynb")
+    reply.front, reply.refusal = "a.ipynb", NOT_OPEN
+    assert reply.refused().details == {"reason": "notebook_not_open"}
+    assert reply.located[-1] == "./b.ipynb"

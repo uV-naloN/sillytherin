@@ -348,6 +348,11 @@ def _suggests_secrets(name: str) -> bool:
     )
 
 
+def is_notebook(path: str) -> bool:
+    """Whether the file is named like a notebook."""
+    return path.lower().endswith(".ipynb")
+
+
 def is_hidden(path: str) -> bool:
     """Whether the file or a folder on its relative path starts with "."."""
     return any(part.startswith(".") for part in path.split("/"))

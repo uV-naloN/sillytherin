@@ -1,11 +1,18 @@
 """The app operations a notebook tool needs during one chat turn."""
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, Protocol, runtime_checkable
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol
 
 from sillytherin_agent.features.notebook.service import NotebookRunOutcome
+from sillytherin_agent.features.notebook.service.page_notebook import OpenNotebooks
 
-ApproveRun = Callable[[str, list[str]], Awaitable[bool]]  # (code, risk reasons) -> Run?
+
+class ApproveRun(Protocol):
+    """Asks Run / Skip for the code and its risk reasons; the path is the notebook it would run in."""
+
+    async def __call__(
+        self, code: str, reasons: list[str], path: str | None = None, /
+    ) -> bool: ...
 
 
 class NotebookReader(Protocol):
@@ -28,13 +35,6 @@ class NotebookEditor(Protocol):
     ) -> str | NotebookRunOutcome: ...
 
 
-@runtime_checkable
-class PageCellOwnership(Protocol):
-    """Only the notebook open in JupyterLab can say whether a cell is still the assistant's own text."""
-
-    async def assistant_owns(self, cell_id: str) -> bool: ...
-
-
 class NotebookAccess(NotebookReader, NotebookRunner, NotebookEditor, Protocol):
     """The notebook operations used by the agent."""
 
@@ -55,3 +55,4 @@ class NotebookToolContext(Protocol):
     approve_run: ApproveRun
     users_notebook: bool  # the notebook is the user's own (JupyterLab)
     looked: DatasetLooks
+    notebooks: OpenNotebooks | None  # None outside JupyterLab

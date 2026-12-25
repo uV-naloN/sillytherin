@@ -73,6 +73,11 @@ from sillytherin_agent.features.llm_provider.service import LlmProviderService
 from sillytherin_agent.features.notebook.clients import KernelRegistry
 from sillytherin_agent.features.notebook.schemas import NotebookProps
 from sillytherin_agent.features.notebook.service import NotebookService, ProjectRunLocks
+from sillytherin_agent.features.notebook.service.page_notebook import (
+    ApproveOnce,
+    OpenNotebooks,
+    PageNotebook,
+)
 from sillytherin_agent.features.notebook.tools import edit as notebook_edit
 from sillytherin_agent.features.notebook.tools import read as notebook_read
 from sillytherin_agent.features.notebook.tools import run as notebook_run
@@ -315,6 +320,7 @@ class TurnToolContext:
         None  # lists the open folder; None only in tests that need no listing
     )
     users_notebook: bool = False  # the notebook is the user's own (JupyterLab)
+    notebooks: OpenNotebooks | None = None  # which open notebook this reply works in
     page_files: PageFiles | None = (
         None  # the file in front in JupyterLab; None in the app's own page
     )
@@ -324,6 +330,32 @@ class TurnToolContext:
 
 class TurnDatasets(DatasetAccess, Protocol):
     def take_notes(self, session_id: str) -> str | None: ...
+
+
+def open_notebooks(
+    page_notebook: PageNotebook | None,
+    page_files: PageFiles | None,
+    workspace: WorkspaceAccess | None,
+    project_id: str,
+) -> OpenNotebooks | None:
+    """The notebooks of one reply, found and checked by the workspace; None without a workspace."""
+    if workspace is None:
+        return None
+
+    async def locate(path: str, approve: ApproveOnce) -> str:
+        return await workspace.locate_notebook(project_id, page_files, approve, path)
+
+    async def in_front() -> str:
+        tab = await page_files.focused() if page_files is not None else None
+        return tab.path if tab is not None and tab.state == "notebook" else ""
+
+    return OpenNotebooks(
+        page_notebook,
+        locate,
+        open_file.ask_approval,
+        in_front,
+        partial(workspace.is_secret, project_id),
+    )
 
 
 def build_tool_context_factory(
@@ -337,14 +369,17 @@ def build_tool_context_factory(
 ) -> Callable[[ChatState], TurnToolContext]:
     def tool_context_for(chat: ChatState) -> TurnToolContext:
         page_notebook = chat.get(PAGE_NOTEBOOK_KEY)
+        page_files = chat.get(PAGE_FILES_KEY)
+        project_id = project_for(chat)
         return TurnToolContext(
             notebook=page_notebook or notebook,
             datasets=datasets,
-            project_id=project_for(chat),
+            project_id=project_id,
             session_id=chat.session_id,
             pasted_links=find_pasted_links(chat.get(HISTORY_KEY) or []),
             approve_run=notebook_run.ask_approval,
             users_notebook=page_notebook is not None,
+            notebooks=open_notebooks(page_notebook, page_files, workspace, project_id),
             approve_download=dataset_download.ask_approval,
             approve_folder=dataset_download.ask_new_folder,
             resolve_clash=dataset_download.ask_clash,
@@ -353,7 +388,7 @@ def build_tool_context_factory(
             looked=looked,
             search=search,
             workspace=workspace,
-            page_files=chat.get(PAGE_FILES_KEY),
+            page_files=page_files,
             approve_hidden=open_file.ask_approval,
             approve_edit=edit_file.ask_approval,
         )

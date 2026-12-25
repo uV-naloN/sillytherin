@@ -26,6 +26,8 @@ export interface IServerEvent {
   running_reply?: boolean;
   request_id?: string;
   ask_id?: string;
+  /** The notebook a card is about. */
+  path?: string | null;
   messages?: IChatLine[];
   pickers?: IPicker[];
   chat_id?: string;

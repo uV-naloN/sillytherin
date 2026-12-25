@@ -129,7 +129,7 @@ OTHER_REASONS = {
         advice="notebook_read",
     ),
     "notebook by name": Refused(
-        "a.ipynb is a notebook. Open it or click its tab, and I can read it there.",
+        "a.ipynb is a notebook. I read notebooks with a separate tool.",
         is_open("a.ipynb", "notebook"),
         {"path": "a.ipynb"},
         advice="notebook_read",

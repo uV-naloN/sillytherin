@@ -93,11 +93,11 @@ TOOL_CASES = (
         dataset_search.dataset_search,
         {"query": "iris", "task": "classification", "language": "en"},
     ),
-    (notebook_read.notebook_read, {}),
-    (notebook_run.notebook_run, {"code": "df.head()"}),
+    (notebook_read.notebook_read, {"path": None}),
+    (notebook_run.notebook_run, {"code": "df.head()", "path": None}),
     (
         notebook_edit.notebook_edit,
-        {"cell_id": "failed-cell", "code": "df.tail()", "version": 2},
+        {"cell_id": "failed-cell", "code": "df.tail()", "version": 2, "path": None},
     ),
     (
         dataset_download.dataset_download,

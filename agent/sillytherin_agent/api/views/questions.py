@@ -118,10 +118,16 @@ class WebSocketPromptAdapter:
         return choice == DOWNLOAD_CHOICE.id
 
     async def ask_choice(
-        self, markdown: str, choices: Sequence[Choice], timeout_seconds: int
+        self,
+        markdown: str,
+        choices: Sequence[Choice],
+        timeout_seconds: int,
+        path: str | None = None,
     ) -> str | None:
         ask_id, answer = self._prompts.open(choices)
-        opened = AskOpened(ask_id=ask_id, markdown=markdown, choices=list(choices))
+        opened = AskOpened(
+            ask_id=ask_id, markdown=markdown, choices=list(choices), path=path
+        )
         self._prompts.remember(
             opened
         )  # not the Kaggle download card: it belongs to a pending action of one socket
