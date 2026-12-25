@@ -47,10 +47,11 @@ def test_every_registered_tool_has_a_step_title():
     # Then: each tool the model can call gives a non-empty chat step title, even with no arguments
     # Demonstrates: every native tool has a progress title even with invalid input.
     from sillytherin_agent.bootstrap import (
+        MEMORY_TOOLS,
         WEB_TOOLS,
         WORKSPACE_TOOLS,
         native_tool_step_title,
     )
 
-    for tool in WEB_TOOLS + WORKSPACE_TOOLS:
+    for tool in WEB_TOOLS + WORKSPACE_TOOLS + MEMORY_TOOLS:
         assert native_tool_step_title(tool.name, {}).strip(), tool.name

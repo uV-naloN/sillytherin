@@ -28,10 +28,12 @@ from sillytherin_agent.api.chats.sessions import ChatSessions
 from sillytherin_agent.api.handlers.panel.actions import PanelActions
 from sillytherin_agent.features.app_settings.repository import SqlAppSettings
 from sillytherin_agent.features.app_settings.service import AppSettings
+from sillytherin_agent.features.chat.rules import MEMORY_ID
 from sillytherin_agent.features.chat.service.session_init import (
     HISTORY_KEY,
     PAGE_FILES_KEY,
     PAGE_NOTEBOOK_KEY,
+    REMEMBERED_KEY,
     pickers_for,
     switches_for,
 )
@@ -70,6 +72,10 @@ from sillytherin_agent.features.kaggle.repository import TokenFile
 from sillytherin_agent.features.kaggle.service import KaggleAccountService
 from sillytherin_agent.features.llm_provider.repository import PickFile
 from sillytherin_agent.features.llm_provider.service import LlmProviderService
+from sillytherin_agent.features.memory.repository import SqlMemories
+from sillytherin_agent.features.memory.service import MemoryService
+from sillytherin_agent.features.memory.tools import remember
+from sillytherin_agent.features.memory.tools.protocols import MemoryAccess
 from sillytherin_agent.features.notebook.clients import KernelRegistry
 from sillytherin_agent.features.notebook.schemas import NotebookProps
 from sillytherin_agent.features.notebook.service import NotebookService, ProjectRunLocks
@@ -138,6 +144,7 @@ WORKSPACE_TOOLS: tuple[BaseTool, ...] = tuple(
         edit_file.open_file_edit,
     )
 )
+MEMORY_TOOLS: tuple[BaseTool, ...] = (with_safe_error_text(remember.remember),)
 _STEP_TITLE_FUNCTIONS = (
     web_search.step_title,
     read_page.step_title,
@@ -153,11 +160,12 @@ _STEP_TITLE_FUNCTIONS = (
     workspace_read.step_title,
     open_file.step_title,
     edit_file.step_title,
+    remember.step_title,
 )
 _STEP_TITLES = {
     native_tool.name: (native_tool, step_title)
     for native_tool, step_title in zip(
-        WEB_TOOLS + WORKSPACE_TOOLS, _STEP_TITLE_FUNCTIONS, strict=True
+        WEB_TOOLS + WORKSPACE_TOOLS + MEMORY_TOOLS, _STEP_TITLE_FUNCTIONS, strict=True
     )
 }
 
@@ -166,10 +174,12 @@ def chosen_tools(
     settings: FeatureToggles,
     *,
     workspace_choices: tuple[BaseTool, ...] = WORKSPACE_TOOLS,
+    memory_choices: tuple[BaseTool, ...] = (),
 ) -> list[BaseTool]:
+    memory_tools = memory_choices if settings.get(MEMORY_ID) else ()
     web_tools = WEB_TOOLS if settings.get("web_search") else ()
     workspace_tools = workspace_choices if settings.get("notebook") else ()
-    return [*web_tools, *workspace_tools]
+    return [*web_tools, *workspace_tools, *memory_tools]
 
 
 NOTEBOOK_TOOL_NAMES = frozenset({"notebook_read", "notebook_run", "notebook_edit"})
@@ -206,7 +216,14 @@ def bind_tools(
         else native_tool
         for native_tool in WORKSPACE_TOOLS
     )
-    return partial(chosen_tools, workspace_choices=workspace_choices)
+    memory_choices = tuple(
+        bind_service(native_tool, *bindings[native_tool.name])
+        for native_tool in MEMORY_TOOLS
+        if native_tool.name in bindings
+    )
+    return partial(
+        chosen_tools, workspace_choices=workspace_choices, memory_choices=memory_choices
+    )
 
 
 def notebook_bindings(notebook: NotebookAccess) -> dict[str, tuple[str, object]]:
@@ -219,6 +236,10 @@ def dataset_bindings(datasets: DatasetAccess) -> dict[str, tuple[str, object]]:
 
 def workspace_bindings(workspace: WorkspaceAccess) -> dict[str, tuple[str, object]]:
     return {name: ("workspace", workspace) for name in WORKSPACE_FILE_TOOL_NAMES}
+
+
+def memory_bindings(memory: MemoryAccess) -> dict[str, tuple[str, object]]:
+    return {native_tool.name: ("memory", memory) for native_tool in MEMORY_TOOLS}
 
 
 def bind_notebook_tools(
@@ -258,12 +279,14 @@ def bind_workspace_tools(
     notebook: NotebookAccess,
     datasets: DatasetAccess,
     workspace: WorkspaceAccess | None = None,
+    memory: MemoryAccess | None = None,
 ) -> Callable[[FeatureToggles], list[BaseTool]]:
-    """The tool chooser with the notebook, dataset and workspace services bound into their tools."""
+    """The tool chooser with the notebook, dataset, workspace and memory services bound into their tools."""
     return bind_tools(
         {
             **notebook_bindings(notebook),
             **dataset_bindings(datasets),
+            **(memory_bindings(memory) if memory is not None else {}),
             **(workspace_bindings(workspace) if workspace is not None else {}),
         }
     )
@@ -293,6 +316,10 @@ def native_tool_step_title(tool_name: str, arguments: dict) -> str:
 
 
 # ---- One chat turn: the context its tools read, and the services the turn gets
+
+
+def ignore_remembered(_text: str) -> None:
+    """The default: nobody is told which fact was saved."""
 
 
 @dataclass(frozen=True)
@@ -326,6 +353,9 @@ class TurnToolContext:
     )
     approve_hidden: ApproveHidden = open_file.ask_approval
     approve_edit: ApproveHidden = edit_file.ask_approval
+    note_remembered: Callable[[str], None] = (
+        ignore_remembered  # told each fact the memory tool saved
+    )
 
 
 class TurnDatasets(DatasetAccess, Protocol):
@@ -371,6 +401,7 @@ def build_tool_context_factory(
         page_notebook = chat.get(PAGE_NOTEBOOK_KEY)
         page_files = chat.get(PAGE_FILES_KEY)
         project_id = project_for(chat)
+        remembered = chat.get(REMEMBERED_KEY)
         return TurnToolContext(
             notebook=page_notebook or notebook,
             datasets=datasets,
@@ -391,6 +422,9 @@ def build_tool_context_factory(
             page_files=page_files,
             approve_hidden=open_file.ask_approval,
             approve_edit=edit_file.ask_approval,
+            note_remembered=remembered.append
+            if isinstance(remembered, list)
+            else ignore_remembered,
         )
 
     return tool_context_for
@@ -412,14 +446,21 @@ def build_turn_services(
     llm: LlmProviderService | None = None,
     select_tools: Callable[[FeatureToggles], list[BaseTool]] | None = None,
     workspace: WorkspaceAccess | None = None,
+    memory: MemoryAccess | None = None,
 ) -> TurnServices:
     """The turn's services; `select_tools` is only replaced by tests that swap in their own tool functions."""
     return TurnServices(
+        memory_note=lambda chat: (
+            memory.note_for(project_for(chat)) if memory is not None else None
+        ),
         take_notes=lambda session_id: datasets.take_notes(session_id),
         kaggle_status=kaggle_status,
         select_tools=select_tools
         or bind_workspace_tools(
-            notebook=ChatNotebook(notebook), datasets=datasets, workspace=workspace
+            notebook=ChatNotebook(notebook),
+            datasets=datasets,
+            workspace=workspace,
+            memory=memory,
         ),
         tool_context_for=build_tool_context_factory(
             notebook=notebook,
@@ -557,6 +598,10 @@ def build_app_container(
         lambda: app_config.search_max_results,
         timeout_seconds=app_config.search_timeout_seconds,
     )
+    memory = MemoryService(
+        SqlMemories(app_config.workspaces_dir, utc_now),
+        lambda project_id: workspace_files.root_for(project_id).path,
+    )
     looked = ChatLooks()
     panel_actions = PanelActions(
         workspace.notebook,
@@ -582,6 +627,7 @@ def build_app_container(
         search=search,
         llm=llm_provider,
         workspace=workspace_files,
+        memory=memory,
     )
     run_reply = partial(run_turn, services=turn_services)
     saved_chats = SqlSavedChats(app_config.workspaces_dir, utc_now)

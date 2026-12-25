@@ -31,9 +31,10 @@ APP_TABLES = {
     "project_dataset_files",
     "chats",
     "chat_messages",
+    "memories",
 }
 UNKNOWN_REVISION = "9999"
-LATEST_REVISION = "0008"
+LATEST_REVISION = "0009"
 
 
 def test_kaggle_source_migration_preserves_existing_dataset_links(root) -> None:
@@ -759,3 +760,16 @@ def test_downgrade_refuses_while_keys_are_saved(root) -> None:
             connection.execute(text("SELECT api_key FROM provider_keys")).scalar_one()
             == "fake-key-a1b2"
         )
+
+
+def test_downgrade_refuses_while_memories_exist(tmp_path):
+    engine = db.database_for(tmp_path)
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO memories(folder,text,created_at) VALUES ('/a','x','now')")
+        )
+    with pytest.raises(RuntimeError, match="memor"):
+        migrate(engine, command.downgrade, "0008")
+    assert current_revisions(engine) == (LATEST_REVISION,)
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT text FROM memories")).scalar_one() == "x"

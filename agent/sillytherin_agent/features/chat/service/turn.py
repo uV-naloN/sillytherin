@@ -43,6 +43,7 @@ from sillytherin_agent.agent.progress import Progress
 from sillytherin_agent.agent.stream import stream_agent
 from sillytherin_agent.features.chat.rules import (
     EFFORT_MODE_ID,
+    MEMORY_ID,
     MODEL_MODE_ID,
     read_model_selection,
     reasoning_body,
@@ -54,6 +55,7 @@ from sillytherin_agent.features.chat.service.session_init import (
     HISTORY_KEY,
     IN_FLIGHT_KEY,
     PICKS_KEY,
+    REMEMBERED_KEY,
     WORK_KEY,
     abilities_of,
     current_selection,
@@ -77,6 +79,7 @@ from sillytherin_agent.features.provider_keys.exceptions import (
 from sillytherin_agent.features.provider_keys.rules import hide_key
 from sillytherin_agent.shared.ui import FeatureToggles
 
+REMEMBERED_PREFIX = "Remembered: "
 EMPTY_ANSWER = "(The model returned an empty response.)"
 OPENROUTER_RELAY_NOTICE = "OpenRouter couldn’t route this request. Try sending your message again in a moment."
 log = logging.getLogger("uvicorn.error").getChild("turn")
@@ -97,6 +100,10 @@ TurnRunner = Callable[[ChatState, UserMessage, TurnViews], Awaitable[None]]
 
 def keep_streamed_text(_added: list[BaseMessage]) -> str | None:
     """The default: the answer is the text the model streamed."""
+
+
+def no_memory_note(_chat: ChatState) -> str | None:
+    """The default: nothing is remembered."""
 
 
 @dataclass(frozen=True)
@@ -127,6 +134,9 @@ class TurnServices:
     ] = ()  # rules of the app's tools, such as the notebook's
     reply_override: Callable[[list[BaseMessage]], str | None] = (
         keep_streamed_text  # a fixed reply instead of the streamed text
+    )
+    memory_note: Callable[[ChatState], str | None] = (
+        no_memory_note  # the open folder's remembered facts, told to the model with every message
     )
 
 
@@ -201,9 +211,12 @@ async def run_turn(
     turn_start = len(history)
     request = await model_request(chat, picks, services.select_tools, services.llm)
     connection = services.llm.connection_for(picks.model) if services.llm else None
-    # Background downloads that finished since the last turn: told to the model once, never kept in history
-    note = services.take_notes(chat.session_id)
-    turn_notes = [{"role": "system", "content": note}] if note else []
+    chat.set(REMEMBERED_KEY, [])
+    turn_notes = [
+        {"role": "system", "content": note}
+        for note in (services.memory_note(chat), services.take_notes(chat.session_id))
+        if note
+    ]
     sent_messages = len(history) + len(turn_notes)
     log.info(
         "chat_context messages=%d", sent_messages
@@ -297,7 +310,19 @@ async def run_turn(
         await views.answer.finish(final_text, interruption_reason=interruption_reason)
         assistant_message["interruption_reason"] = interruption_reason
     history.append(assistant_message)
+    await show_remembered(chat, history, views.settings)
     hooks.on_completion(outcome)
+
+
+async def show_remembered(chat: ChatState, history: list, view: SettingsView) -> None:
+    """One "Remembered: …" line per fact this reply saved: kept in the history as a notice, and sent to the page."""
+    facts = chat.get(REMEMBERED_KEY)
+    chat.set(REMEMBERED_KEY, None)
+    if isinstance(facts, list):
+        for fact in facts:
+            text = REMEMBERED_PREFIX + fact
+            history.append({"role": NOTICE_ROLE, "content": text})
+            await view.show_remembered(text)
 
 
 async def apply_picks(
@@ -356,7 +381,8 @@ async def model_request(
     llm: LlmProviderService | None = None,
 ) -> ModelRequest:
     params = await abilities_of(picks.model, llm)
-    settings = usable_settings(feature_toggles(chat), params)
+    settings = usable_settings(feature_toggles(chat), params).copy()
+    settings[MEMORY_ID] = "tools" in params
     thinking = reasoning_body(
         effort=picks.effort,
         show_thinking=settings.get("show_thinking", True),

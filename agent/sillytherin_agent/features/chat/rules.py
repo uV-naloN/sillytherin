@@ -147,6 +147,7 @@ def offered_or(value: str | None, offered: dict[str, str], fallback: str) -> str
 SHOW_THINKING_ID = "show_thinking"
 WEB_SEARCH_ID = "web_search"
 NOTEBOOK_ID = "notebook"
+MEMORY_ID = "memory"  # not a Settings row: on whenever the model can use tools
 NO_REASONING_REASON = "This model doesn't think before answering."
 NO_TOOLS_REASON = "This model can't use tools."
 

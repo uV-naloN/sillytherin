@@ -45,6 +45,7 @@ FEATURE_DEPENDS_ON = {
     "app_settings": set(),
     "web": {"provider_keys", "app_settings"},
     "workspace": {"projects"},
+    "memory": set(),
 }
 # Lower number = higher layer; a module may import only its own layer or lower ones
 LAYER_OF_PACKAGE = {

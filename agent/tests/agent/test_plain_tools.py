@@ -11,6 +11,7 @@ import pytest
 from langchain_core.tools import BaseTool
 
 from sillytherin_agent.bootstrap import (
+    MEMORY_TOOLS,
     WEB_TOOLS,
     WORKSPACE_TOOLS,
 )
@@ -473,7 +474,7 @@ def test_runtime_is_hidden_from_model_schema() -> None:
     # Given every tool · When its model-facing schema is read
     # Then no runtime property is listed
     # Demonstrates: the model is never invited to send a runtime
-    for tool in WEB_TOOLS + WORKSPACE_TOOLS:
+    for tool in WEB_TOOLS + WORKSPACE_TOOLS + MEMORY_TOOLS:
         assert "runtime" not in tool.tool_call_schema.model_json_schema().get(
             "properties", {}
         ), tool.name
