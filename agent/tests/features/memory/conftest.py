@@ -1,6 +1,7 @@
 """Shared setup for the memory tests: a fresh database and a memory service opened on one folder."""
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -20,4 +21,12 @@ def root(tmp_path):
 
 def memory_for(root: Path, folder: Path) -> MemoryService:
     """The memory of an app opened on `folder`, over the database in `root`."""
-    return MemoryService(SqlMemories(root, lambda: NOW), lambda _project_id: folder)
+    return MemoryService(
+        SqlMemories(root, lambda: NOW),
+        lambda _project_id: folder,
+        Mock(return_value=False),
+    )
+
+
+def explicit_request(text: str):
+    return {"requested": Mock(return_value=True), "source_for": Mock(return_value=text)}

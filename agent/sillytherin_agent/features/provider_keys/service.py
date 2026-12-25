@@ -63,6 +63,9 @@ class ProviderKeyService:
                 raise KeyProblem("WRITE_FAILED", WRITE_FAILED_MESSAGE) from None
         return self.statuses()
 
+    def contains_saved_key(self, text: str) -> bool:
+        return any(key in text for key in self._repository.saved_keys().values())
+
     def key_for(self, provider: str) -> str | None:
         """The full saved key for server-side use, or None. Never sent to the page."""
         return self._repository.saved_keys().get(provider)

@@ -6,10 +6,20 @@ from pathlib import Path
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from sillytherin_agent.features.memory.constants import WRITE_FAILED_MESSAGE
+from sillytherin_agent.features.memory.constants import (
+    MEMORY_TEXT_MAX,
+    REQUEST_REQUIRED_MESSAGE,
+    TOO_LONG_MESSAGE,
+    WRITE_FAILED_MESSAGE,
+)
 from sillytherin_agent.features.memory.exceptions import MemoryRefused
 from sillytherin_agent.features.memory.repository import SqlMemories
-from sillytherin_agent.features.memory.rules import clean_memory_text, memory_note
+from sillytherin_agent.features.memory.rules import (
+    classify_fact,
+    clean_memory_text,
+    confirmation_body,
+    memory_note,
+)
 from sillytherin_agent.shared.errors import WorkspaceError
 
 log = logging.getLogger(__name__)
@@ -20,20 +30,41 @@ class MemoryService:
     """Keeps facts under the real path of the opened folder, which neither the model nor the page can choose."""
 
     def __init__(
-        self, memories: SqlMemories, open_folder: Callable[[str], Path]
+        self,
+        memories: SqlMemories,
+        open_folder: Callable[[str], Path],
+        contains_saved_key: Callable[[str], bool],
     ) -> None:
         self._memories = memories
         self._open_folder = open_folder
+        self._contains_saved_key = contains_saved_key
 
-    def remember(self, project_id: str, text: str) -> str:
-        """Save one fact for the open folder; the stored text, or MemoryRefused."""
+    def remember(
+        self,
+        project_id: str,
+        text: str,
+        *,
+        requested: Callable[[str], bool],
+        source_for: Callable[[str], str],
+    ) -> str:
+        """Persist the normalized fact and return only its display-safe notice."""
+        try:
+            saved_key_match = self._contains_saved_key(text)
+        except STORAGE_ERRORS as error:
+            log.warning("Memory key lookup failed: %s", type(error).__name__)
+            saved_key_match = None
+        kind = classify_fact(source_for(text), text, saved_key_match)
+        if len(text) > MEMORY_TEXT_MAX:
+            raise MemoryRefused(TOO_LONG_MESSAGE)
         cleaned = clean_memory_text(text)
+        if not requested(text):
+            raise MemoryRefused(REQUEST_REQUIRED_MESSAGE)
         try:
             self._memories.add(self._folder(project_id), cleaned)
         except STORAGE_ERRORS as error:
             log.warning("Memory save failed: %s", type(error).__name__)
             raise MemoryRefused(WRITE_FAILED_MESSAGE) from None
-        return cleaned
+        return confirmation_body(cleaned, kind)
 
     def note_for(self, project_id: str) -> str | None:
         """An unavailable folder or database must not interrupt the chat."""

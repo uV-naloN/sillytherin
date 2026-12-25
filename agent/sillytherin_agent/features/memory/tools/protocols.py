@@ -5,7 +5,14 @@ from typing import Protocol
 
 
 class MemoryAccess(Protocol):
-    def remember(self, project_id: str, text: str) -> str: ...
+    def remember(
+        self,
+        project_id: str,
+        text: str,
+        *,
+        requested: Callable[[str], bool],
+        source_for: Callable[[str], str],
+    ) -> str: ...
 
     def note_for(self, project_id: str) -> str | None: ...
 
@@ -15,3 +22,6 @@ class MemoryToolContext(Protocol):
 
     project_id: str  # the chat's project; the model can never choose it
     note_remembered: Callable[[str], None]  # told once per saved fact
+
+    requested: Callable[[str], bool]
+    source_for: Callable[[str], str]
