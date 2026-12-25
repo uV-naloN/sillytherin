@@ -22,3 +22,9 @@ FULL_MESSAGE = (
 WRITE_FAILED_MESSAGE = (
     "This could not be saved to memory. Tell the user it was not remembered."
 )
+
+
+PASSWORD_CONFIRMATION = "Password saved for this folder."
+ACCESS_KEY_CONFIRMATION = "Access key saved for this folder."
+GENERIC_CONFIRMATION = "Fact saved for this folder."
+REQUEST_REQUIRED_MESSAGE = "This fact needs an explicit request to be remembered."

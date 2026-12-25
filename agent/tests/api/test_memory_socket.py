@@ -16,6 +16,7 @@ from sillytherin_agent.features.chat_history.service import ChatHistoryService
 from sillytherin_agent.features.memory.repository import SqlMemories
 from sillytherin_agent.features.memory.service import MemoryService
 from sillytherin_agent.features.projects.service import session_project
+from sillytherin_agent.features.provider_keys.repository import SqlProviderKeys
 from sillytherin_agent.features.workspace.service import WorkspaceFiles
 from sillytherin_agent.shared.clock import utc_now
 from tests.fakes.app import OWN_PAGE, PORT, events_until, open_tab, send_message
@@ -35,6 +36,7 @@ def app_on(services, saved_chats, title_writer, model, tmp_path):
         memory = MemoryService(
             SqlMemories(services.root, utc_now),
             lambda project: files.root_for(project).path,
+            services.actions.provider_keys.contains_saved_key,
         )
         turn = build_turn_services(
             notebook=services.notebook,
@@ -69,14 +71,14 @@ def app_on(services, saved_chats, title_writer, model, tmp_path):
     return opened
 
 
-def remember(tab, model, fact=FACT):
+def remember(tab, model, fact=FACT, confirmation=None):
     model.scripts += [
         [reasoning_chunk("Saving."), tool_call_chunk("remember", {"text": fact})],
         [text_chunk("OK")],
     ]
     send_message(tab, f"remember {fact}")
     events = events_until(tab, "chat.message")
-    assert events[-1]["text"] == "Remembered: " + fact
+    assert events[-1]["text"] == "Remembered: " + (confirmation or fact)
     return events
 
 
@@ -143,3 +145,45 @@ def test_another_folder_does_not_know_the_fact(saved, app_on, model):
         assert FACT not in str(ask(client, model))
     with app_on("a") as client:
         assert FACT in str(ask(client, model))
+
+
+@pytest.mark.parametrize("folder", ["a", "b"])
+def test_password_recall_after_restart(app_on, model, folder):
+    with app_on("a") as client, open_tab(client) as tab:
+        tab.receive_json()
+        remember(tab, model, "my password is abc123", "Password saved for this folder.")
+    with app_on(folder) as client:
+        assert ("abc123" in str(ask(client, model))) == (folder == "a")
+
+
+@pytest.mark.parametrize(
+    "fact,confirmation",
+    [
+        ("my password is abc123", "Password saved for this folder."),
+        ("opaque.123", "Access key saved for this folder."),
+        ("unknown.123", "Fact saved for this folder."),
+    ],
+)
+def test_safe_confirmation_survives_reopening(
+    app_on, model, services, monkeypatch, caplog, fact, confirmation
+):
+    if fact == "opaque.123":
+        SqlProviderKeys(services.root, utc_now).put("exa", fact)
+    if fact == "unknown.123":
+
+        def unavailable(text):
+            raise OSError(text)
+
+        monkeypatch.setattr(
+            services.actions.provider_keys, "contains_saved_key", unavailable
+        )
+    with app_on("a") as client, open_tab(client) as tab:
+        chat_id = tab.receive_json()["chat_id"]
+        remember(tab, model, fact, confirmation)
+    with app_on("a") as client, open_saved_tab(client, chat_id, "default") as tab:
+        messages = tab.receive_json()["messages"]
+        assert [m["text"] for m in messages if m["role"] == "notice"] == [
+            "Remembered: " + confirmation
+        ]
+        assert fact in str(ask(client, model))
+    assert fact.split()[-1] not in caplog.text

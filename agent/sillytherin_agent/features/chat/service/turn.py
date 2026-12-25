@@ -438,3 +438,12 @@ def tool_round_messages(added: list[BaseMessage]) -> list[BaseMessage]:
         for m in added
         if isinstance(m, ToolMessage) or (isinstance(m, AIMessage) and m.tool_calls)
     ]
+
+
+def memory_messages(chat: ChatState) -> tuple[str, ...]:
+    """Only user messages can authorize a save or supply a referenced value."""
+    if chat.get(REMEMBERED_KEY) is None:
+        return ()
+    return tuple(
+        row["content"] for row in chat.get(HISTORY_KEY) if row["role"] == "user"
+    )

@@ -6,7 +6,7 @@ import time
 import webbrowser
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial, wraps
 from pathlib import Path
 from typing import Protocol
@@ -37,7 +37,11 @@ from sillytherin_agent.features.chat.service.session_init import (
     pickers_for,
     switches_for,
 )
-from sillytherin_agent.features.chat.service.turn import TurnServices, run_turn
+from sillytherin_agent.features.chat.service.turn import (
+    TurnServices,
+    memory_messages,
+    run_turn,
+)
 from sillytherin_agent.features.chat_history.clients import OpenRouterTitleWriter
 from sillytherin_agent.features.chat_history.repository import SqlSavedChats
 from sillytherin_agent.features.chat_history.service import ChatHistoryService
@@ -73,6 +77,7 @@ from sillytherin_agent.features.kaggle.service import KaggleAccountService
 from sillytherin_agent.features.llm_provider.repository import PickFile
 from sillytherin_agent.features.llm_provider.service import LlmProviderService
 from sillytherin_agent.features.memory.repository import SqlMemories
+from sillytherin_agent.features.memory.rules import requested_source, requests_fact
 from sillytherin_agent.features.memory.service import MemoryService
 from sillytherin_agent.features.memory.tools import remember
 from sillytherin_agent.features.memory.tools.protocols import MemoryAccess
@@ -353,6 +358,14 @@ class TurnToolContext:
     )
     approve_hidden: ApproveHidden = open_file.ask_approval
     approve_edit: ApproveHidden = edit_file.ask_approval
+    requested: Callable[[str], bool] = field(
+        default_factory=lambda: partial(requests_fact, "", prior_user_messages=()),
+        repr=False,
+    )
+    source_for: Callable[[str], str] = field(
+        default_factory=lambda: partial(requested_source, "", prior_user_messages=()),
+        repr=False,
+    )
     note_remembered: Callable[[str], None] = (
         ignore_remembered  # told each fact the memory tool saved
     )
@@ -402,6 +415,9 @@ def build_tool_context_factory(
         page_files = chat.get(PAGE_FILES_KEY)
         project_id = project_for(chat)
         remembered = chat.get(REMEMBERED_KEY)
+        messages = memory_messages(chat)
+        current = messages[-1] if messages else ""
+        prior = messages[:-1]
         return TurnToolContext(
             notebook=page_notebook or notebook,
             datasets=datasets,
@@ -422,6 +438,8 @@ def build_tool_context_factory(
             page_files=page_files,
             approve_hidden=open_file.ask_approval,
             approve_edit=edit_file.ask_approval,
+            requested=partial(requests_fact, current, prior_user_messages=prior),
+            source_for=partial(requested_source, current, prior_user_messages=prior),
             note_remembered=remembered.append
             if isinstance(remembered, list)
             else ignore_remembered,
@@ -601,6 +619,7 @@ def build_app_container(
     memory = MemoryService(
         SqlMemories(app_config.workspaces_dir, utc_now),
         lambda project_id: workspace_files.root_for(project_id).path,
+        provider_keys.contains_saved_key,
     )
     looked = ChatLooks()
     panel_actions = PanelActions(
