@@ -84,16 +84,16 @@ def attach_work(
                 DISPLAY_OUTPUT_KEY: step.output,
             }
         attached.append(entry)
-    if (
-        attached
-        and attached[-1].get("role") == "assistant"
-        and (work.label is not None or work.thinking)
-    ):
-        extra = {
-            **({WORK_LABEL_KEY: work.label} if work.label is not None else {}),
-            **({THINKING_KEY: work.thinking} if work.thinking else {}),
-        }
-        attached[-1] = {**attached[-1], **extra}
+    if work.label is not None or work.thinking:
+        for index in range(len(attached) - 1, -1, -1):
+            if attached[index].get("role") == "assistant":
+                answer = attached[index].copy()
+                if work.label is not None:
+                    answer[WORK_LABEL_KEY] = work.label
+                if work.thinking:
+                    answer[THINKING_KEY] = work.thinking
+                attached[index] = answer
+                break
     return attached
 
 

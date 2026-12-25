@@ -71,6 +71,7 @@ MODEL_MODULES = tuple(module_name_of(file) for file in find_dto_files()) + (
     "sillytherin_agent.db.base",
     "sillytherin_agent.features.chat_history.constants",
     "sillytherin_agent.features.app_settings.constants",
+    "sillytherin_agent.features.memory.constants",
     "sillytherin_agent.features.provider_keys.constants",
     "sillytherin_agent.features.web.constants",
     "sillytherin_agent.features.projects.constants",

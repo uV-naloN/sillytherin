@@ -95,6 +95,10 @@ class SettingsView(Protocol):
         """Tell the page that this message goes to another model than the chat's last one."""
         ...
 
+    async def show_remembered(self, text: str) -> None:
+        """Show the line that says which fact was saved."""
+        ...
+
 
 class ChatState(Protocol):
     """Values one chat keeps while it is open: its history, picks, settings and project."""

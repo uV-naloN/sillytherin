@@ -79,7 +79,7 @@ class TurnRun:
 
 @dataclass
 class SwappableTurnServices:
-    """The turn's services, built from parts a test can swap one at a time (notebook, datasets, project, looks)."""
+    """The turn's services, built from parts a test can swap one at a time (notebook, datasets, project, looks, memory)."""
 
     notebook: object
     datasets: object
@@ -87,6 +87,7 @@ class SwappableTurnServices:
     kaggle_status: object
     looked: ChatLooks
     select_tools: object
+    memory: object = None
 
     def __getattr__(self, name: str) -> object:
         return getattr(self.build(), name)
@@ -101,6 +102,7 @@ class SwappableTurnServices:
             select_tools=self.select_tools,
             openrouter_key=lambda: FAKE_OPENROUTER_KEY,
             search=FakeSearch(),
+            memory=self.memory,
         )
 
 
@@ -153,12 +155,16 @@ def run_test_turn(
     *,
     default_runner: TurnRunner,
     run_reply: TurnRunner | None = None,
+    settings: object = None,
 ) -> TurnRun:
     chat = chat or ready_chat()
     picks = chat.get(PICKS_KEY)
     answer, progress = FakeAnswerView(), FakeProgressView()
     views = TurnViews(
-        answer=answer, progress=progress, asker=FakeAsker(answer=None), settings=None
+        answer=answer,
+        progress=progress,
+        asker=FakeAsker(answer=None),
+        settings=settings,
     )
     with in_chat(chat):
         asyncio.run(

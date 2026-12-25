@@ -37,6 +37,9 @@ FLUSHED_KEY = "turn_flushed"  # set once a shutdown saved the running reply; the
 WORK_KEY = (
     "turn_work"  # the last finished turn's TurnWork, until the saver has stored it
 )
+REMEMBERED_KEY = (
+    "remembered"  # facts the running reply saved, until their lines are shown
+)
 ABILITY_LABELS = (("reasoning", "thinks"), ("tools", "tools"))
 
 

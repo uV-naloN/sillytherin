@@ -76,6 +76,9 @@ class SocketSettingsView:
     async def show_model_switched(self, text: str) -> None:
         await self._sender.send(ModelSwitched(text=text))
 
+    async def show_remembered(self, text: str) -> None:
+        await self._sender.send(ChatMessage(text=text))
+
 
 class SocketSignInPopup:
     """The Kaggle sign-in pop-up in the chat that turned the switch on."""
