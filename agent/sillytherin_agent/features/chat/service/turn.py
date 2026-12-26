@@ -440,6 +440,14 @@ def tool_round_messages(added: list[BaseMessage]) -> list[BaseMessage]:
     ]
 
 
+def previous_reply(chat: ChatState) -> str:
+    """The assistant's last answer before the current message, or an empty string."""
+    for row in reversed(chat.get(HISTORY_KEY)):
+        if row["role"] == "assistant" and not row.get("tool_calls"):
+            return row["content"]
+    return ""
+
+
 def memory_messages(chat: ChatState) -> tuple[str, ...]:
     """Only user messages can authorize a save or supply a referenced value."""
     if chat.get(REMEMBERED_KEY) is None:

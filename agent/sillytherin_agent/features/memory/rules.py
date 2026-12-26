@@ -140,3 +140,126 @@ def confirmation_body(cleaned: str, kind: FactKind) -> str:
     if kind is FactKind.ACCESS_KEY:
         return ACCESS_KEY_CONFIRMATION
     return GENERIC_CONFIRMATION
+
+
+_CREDENTIAL_LABEL = (
+    r"(?:password|passphrase|passwd|api[ _-]?key|access[ _-]?(?:key|token)|private key)"
+)
+_REMEMBER = r"(?:remember|memori[sz]e|save (?:this |that |it )?to memory)\b"
+# "I don't remember" says the user forgot; it is not an instruction.
+_OPT_OUT = re.compile(
+    r"(?<!\bi )(?<!\bwe )(?<!\byou )(?<!\bthey )"
+    rf"\b(?:do not|don't|never) {_REMEMBER}"
+    rf"|\b(?:no|do not|don't) need to {_REMEMBER}"
+)
+_OPAQUE_KEY = re.compile(
+    r"(?<![a-z0-9])(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{20,}"
+    r"|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b",
+    re.IGNORECASE,
+)
+_ASSIGNED = re.compile(
+    rf"\b(?:{_CREDENTIAL_LABEL}|token)\b\s*(?:is\b|=|:)\s*(\S+)", re.IGNORECASE
+)
+_VALUE_WORD = re.compile(r"(?=.*\d)(?=.*[^\W\d_]).+|\d{6,}")
+_SECRET_QUESTION = re.compile(rf"\b{_CREDENTIAL_LABEL}\b.*\?$", re.IGNORECASE)
+_SECRET_DEMAND = re.compile(
+    r"(?:please )?(?:enter|give|send|share|provide|paste|tell|type)\b"
+    rf".*\b{_CREDENTIAL_LABEL}\b",
+    re.IGNORECASE,
+)
+# Words that follow "the password is" without being the password.
+_NOT_A_VALUE = frozenset(
+    [
+        "the",
+        "a",
+        "an",
+        "in",
+        "on",
+        "at",
+        "to",
+        "for",
+        "from",
+        "not",
+        "no",
+        "my",
+        "your",
+        "our",
+        "his",
+        "her",
+        "their",
+        "same",
+        "required",
+        "missing",
+        "wrong",
+        "correct",
+        "stored",
+        "saved",
+        "set",
+    ]
+)
+_STRAIGHT_QUOTES = str.maketrans("‘’“”", "''\"\"")
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.translate(_STRAIGHT_QUOTES).split()).casefold()
+
+
+def refuse_unasked(_fact: str, _source: str) -> bool:
+    """The default: without a running message, nothing is saved unasked."""
+    return False
+
+
+def allows_unasked_save(
+    fact: str,
+    source: str,
+    *,
+    user_text: str,
+    prior_user_messages: tuple[str, ...],
+    previous_reply: str,
+) -> bool:
+    """Whether the user's own words support this fact and nothing marks it as a secret."""
+    message, quoted, wanted = _plain(user_text), _plain(source), _plain(fact)
+    if not quoted or quoted not in message:
+        return False
+    if _OPT_OUT.search(message) or asks_for_secret(previous_reply):
+        return False
+    if _OPAQUE_KEY.search(fact) or _OPAQUE_KEY.search(source):
+        return False
+    return not any(
+        re.search(rf"(?<!\w){re.escape(value)}(?!\w)", wanted)
+        for value in secret_values((*prior_user_messages, user_text))
+    )
+
+
+def secret_values(user_messages: tuple[str, ...]) -> frozenset[str]:
+    """The values the user gave next to a password or key label."""
+    values: set[str] = set()
+    for message in user_messages:
+        for clause in _CLAUSE_END.split(message):
+            if not any(label.search(clause) for label in (_PASSWORD, _KEY, _TOKEN)):
+                continue
+            words = {_bare_word(word) for word in clause.split()}
+            values |= {word for word in words if _VALUE_WORD.fullmatch(word)}
+            assigned = {_bare_word(word) for word in _ASSIGNED.findall(clause)}
+            values |= assigned - _NOT_A_VALUE
+    return frozenset(values - {""})
+
+
+def _bare_word(word: str) -> str:
+    return _plain(word).strip(".,!?:;\"'`()")
+
+
+def asks_for_secret(reply: str) -> bool:
+    """Whether the assistant asked for a password or key; a mention alone does not count."""
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", reply)
+    return any(
+        _SECRET_QUESTION.search(sentence.strip())
+        or _SECRET_DEMAND.match(sentence.strip())
+        for sentence in sentences
+    )
+
+
+def is_known(cleaned: str, texts: list[str]) -> bool:
+    """Whether the folder already has this fact, apart from case and a final full stop."""
+    wanted = cleaned.casefold().rstrip(".")
+    return any(text.casefold().rstrip(".") == wanted for text in texts)

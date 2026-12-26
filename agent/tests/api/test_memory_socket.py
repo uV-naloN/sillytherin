@@ -22,6 +22,7 @@ from sillytherin_agent.shared.clock import utc_now
 from tests.fakes.app import OWN_PAGE, PORT, events_until, open_tab, send_message
 from tests.fakes.scripted_chat_model import reasoning_chunk, text_chunk, tool_call_chunk
 from tests.features.chat_history.test_reopen_chat import open_saved_tab
+from tests.features.memory.conftest import IDEA, IDEA_SAID
 
 FACT = "The target column is price."
 
@@ -187,3 +188,35 @@ def test_safe_confirmation_survives_reopening(
         ]
         assert fact in str(ask(client, model))
     assert fact.split()[-1] not in caplog.text
+
+
+# Later chats know an unasked fact
+
+
+@pytest.fixture
+def saved_unasked(app_on, model):
+    call = tool_call_chunk("remember", {"text": IDEA, "source": IDEA_SAID})
+    model.scripts += [[call], [text_chunk("OK")]]
+    with app_on("a") as client, open_tab(client) as tab:
+        chat_id = tab.receive_json()["chat_id"]
+        send_message(tab, IDEA_SAID)
+        assert events_until(tab, "chat.message")[-1]["text"] == "Remembered: " + IDEA
+    return chat_id
+
+
+def test_a_new_chat_knows_an_unasked_fact(saved_unasked, app_on, model):
+    with app_on("a") as client:
+        assert IDEA in str(ask(client, model))
+
+
+def test_a_reopened_chat_shows_the_unasked_line(saved_unasked, app_on):
+    with (
+        app_on("a") as client,
+        open_saved_tab(client, saved_unasked, "default") as tab,
+    ):
+        assert tab.receive_json()["messages"][-1]["text"] == "Remembered: " + IDEA
+
+
+def test_another_folder_does_not_know_an_unasked_fact(saved_unasked, app_on, model):
+    with app_on("b") as client:
+        assert IDEA not in str(ask(client, model))

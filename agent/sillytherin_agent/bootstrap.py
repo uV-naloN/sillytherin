@@ -40,6 +40,7 @@ from sillytherin_agent.features.chat.service.session_init import (
 from sillytherin_agent.features.chat.service.turn import (
     TurnServices,
     memory_messages,
+    previous_reply,
     run_turn,
 )
 from sillytherin_agent.features.chat_history.clients import OpenRouterTitleWriter
@@ -77,7 +78,12 @@ from sillytherin_agent.features.kaggle.service import KaggleAccountService
 from sillytherin_agent.features.llm_provider.repository import PickFile
 from sillytherin_agent.features.llm_provider.service import LlmProviderService
 from sillytherin_agent.features.memory.repository import SqlMemories
-from sillytherin_agent.features.memory.rules import requested_source, requests_fact
+from sillytherin_agent.features.memory.rules import (
+    allows_unasked_save,
+    refuse_unasked,
+    requested_source,
+    requests_fact,
+)
 from sillytherin_agent.features.memory.service import MemoryService
 from sillytherin_agent.features.memory.tools import remember
 from sillytherin_agent.features.memory.tools.protocols import MemoryAccess
@@ -366,6 +372,7 @@ class TurnToolContext:
         default_factory=lambda: partial(requested_source, "", prior_user_messages=()),
         repr=False,
     )
+    may_save_unasked: Callable[[str, str], bool] = refuse_unasked
     note_remembered: Callable[[str], None] = (
         ignore_remembered  # told each fact the memory tool saved
     )
@@ -440,6 +447,13 @@ def build_tool_context_factory(
             approve_edit=edit_file.ask_approval,
             requested=partial(requests_fact, current, prior_user_messages=prior),
             source_for=partial(requested_source, current, prior_user_messages=prior),
+            may_save_unasked=lambda fact, source: allows_unasked_save(
+                fact,
+                source,
+                user_text=current,
+                prior_user_messages=prior,
+                previous_reply=previous_reply(chat),
+            ),
             note_remembered=remembered.append
             if isinstance(remembered, list)
             else ignore_remembered,

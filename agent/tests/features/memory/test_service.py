@@ -9,6 +9,7 @@ from sillytherin_agent.features.memory.constants import (
     BLANK_MESSAGE,
     FULL_MESSAGE,
     NOTE_HEADER,
+    REQUEST_REQUIRED_MESSAGE,
     TOO_LONG_MESSAGE,
     WRITE_FAILED_MESSAGE,
 )
@@ -24,7 +25,15 @@ from sillytherin_agent.features.provider_keys.repository import SqlProviderKeys
 from sillytherin_agent.features.provider_keys.service import ProviderKeyService
 from sillytherin_agent.features.workspace.service import WorkspaceFiles
 from sillytherin_agent.shared.clock import utc_now
-from tests.features.memory.conftest import explicit_request, memory_for
+from tests.features.memory.conftest import (
+    DECISION,
+    DECISION_SAID,
+    IDEA,
+    IDEA_SAID,
+    explicit_request,
+    memory_for,
+    unasked,
+)
 
 
 @pytest.fixture
@@ -267,3 +276,123 @@ def test_lookup_failure(tmp_path, allowed, caplog):
 )
 def test_request_scope(message, fact, allowed):
     assert requests_fact(message, fact, ()) is allowed
+
+
+# An unasked fact is saved once
+
+
+def save_idea(memory, fact=IDEA):
+    return memory.remember("p1", fact, **unasked(IDEA_SAID, IDEA_SAID))
+
+
+@pytest.fixture
+def rows(tmp_path):
+    repo = SqlMemories(tmp_path, utc_now)
+    return lambda name="a": repo.texts(str((tmp_path / name).resolve()))
+
+
+def test_an_unasked_idea_is_saved(memory, rows):
+    assert save_idea(memory) == IDEA
+    assert rows() == [IDEA]
+
+
+def test_an_unasked_decision_keeps_its_reason(memory):
+    checks = unasked(DECISION_SAID, DECISION_SAID)
+    assert memory.remember("p1", DECISION, **checks) == DECISION
+    assert DECISION in memory.note_for("p1")
+
+
+def test_a_requested_repeat_is_confirmed_again(memory, rows):
+    save_idea(memory)
+    assert memory.remember("p1", IDEA, **explicit_request(IDEA)) == IDEA
+    assert rows() == [IDEA]
+
+
+def test_another_folder_can_save_the_same_fact(memory, rows, tmp_path):
+    save_idea(memory)
+    assert save_idea(memory_for(tmp_path, tmp_path / "b")) == IDEA
+    assert rows("a") == rows("b") == [IDEA]
+
+
+def test_an_unasked_repeat_is_silent(memory, rows):
+    save_idea(memory)
+    assert save_idea(memory) is None
+    assert rows() == [IDEA]
+
+
+def test_case_and_full_stop_do_not_make_a_new_fact(memory, rows):
+    save_idea(memory)
+    assert save_idea(memory, IDEA.lower().rstrip(".")) is None
+    assert rows() == [IDEA]
+
+
+def test_a_full_folder_refuses_an_unasked_fact(memory, rows):
+    for i in range(256):
+        memory.remember("p1", str(i), **explicit_request(str(i)))
+    before = rows()
+    with pytest.raises(MemoryRefused) as error:
+        save_idea(memory)
+    assert error.value.message == FULL_MESSAGE
+    assert rows() == before
+
+
+def test_a_long_unasked_fact_is_refused(memory, rows):
+    with pytest.raises(MemoryRefused) as error:
+        save_idea(memory, "x" * 201)
+    assert error.value.message == TOO_LONG_MESSAGE
+    assert rows() == []
+
+
+def test_a_failed_unasked_save_logs_only_the_type(tmp_path, caplog):
+    repo = Mock(spec=SqlMemories)
+    repo.texts.return_value = []
+    repo.add.side_effect = OperationalError("sql", [IDEA], Exception("full disk"))
+    memory = MemoryService(repo, lambda _: tmp_path, Mock(return_value=False))
+    with caplog.at_level(logging.DEBUG), pytest.raises(MemoryRefused) as error:
+        save_idea(memory)
+    assert error.value.message == WRITE_FAILED_MESSAGE
+    assert "OperationalError" in caplog.text
+    assert IDEA not in caplog.text
+
+
+# A secret kind is never saved unasked
+
+
+@pytest.fixture
+def assert_refused(tmp_path, caplog):
+    def check(fact, value, source="", lookup=None):
+        repo = Mock(spec=SqlMemories)
+        memory = MemoryService(
+            repo, lambda _: tmp_path, lookup or Mock(return_value=False)
+        )
+        checks = unasked(source or fact, source or fact)
+        checks["may_save_unasked"] = Mock(return_value=True)
+        with caplog.at_level(logging.DEBUG), pytest.raises(MemoryRefused) as error:
+            memory.remember("p1", fact, **checks)
+        assert error.value.message == REQUEST_REQUIRED_MESSAGE
+        assert value not in error.value.message + caplog.text
+        repo.add.assert_not_called()
+
+    return check
+
+
+def test_an_unasked_labelled_password_is_refused(assert_refused):
+    assert_refused("My password is abc123", "abc123")
+
+
+def test_an_unasked_token_is_refused(assert_refused):
+    assert_refused("Use sk-example", "sk-example")
+
+
+def test_a_secret_in_the_source_is_refused(assert_refused):
+    assert_refused("Log in as admin", "abc123", source="my password is abc123")
+
+
+def test_an_unasked_settings_key_is_refused(assert_refused):
+    assert_refused("Use opaque.123", "opaque.123", lookup=Mock(return_value=True))
+
+
+def test_an_unasked_fact_is_skipped_when_keys_cannot_be_read(assert_refused, caplog):
+    assert_refused(IDEA, "locked", lookup=Mock(side_effect=OSError("locked")))
+    assert "OSError" in caplog.text
+    assert IDEA not in caplog.text

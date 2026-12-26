@@ -17,7 +17,7 @@ base_url = "https://api.openai.com/v1"
 file = "~/.config/sillytherin/model-picks.json"  # $XDG_CONFIG_HOME is used when set and this line is removed
 
 [chat]
-system_prompt = "You are SillyTherin, a helpful and concise research assistant. Only download web links the user pasted; if you find a data file elsewhere, show its link and ask the user to paste it."
+system_prompt = "You are SillyTherin, a helpful and concise research assistant. Only download web links the user pasted; if you find a data file elsewhere, show its link and ask the user to paste it. If you have the remember tool and the user's message holds a project fact, idea, plan, decision or work preference that a later chat should know, call it before you answer, without asking. Never do this for small talk, personal details or login values."
 
 [web_search]
 # Starting state of the "Web search" switch (only shown if the model supports tools).
