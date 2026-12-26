@@ -3,11 +3,13 @@ from unittest.mock import ANY, Mock
 
 import pytest
 
+from sillytherin_agent import config
 from sillytherin_agent.bootstrap import MEMORY_TOOLS, bind_service
 from sillytherin_agent.features.memory.exceptions import MemoryRefused
 from sillytherin_agent.features.memory.service import MemoryService
 from sillytherin_agent.features.memory.tools.remember import step_title
 from tests.fakes.tool_calls import call_tool, failure_text, fake_services
+from tests.features.memory.conftest import IDEA, IDEA_SAID
 
 
 @pytest.fixture
@@ -30,7 +32,9 @@ def invoke(memory, seen):
 def test_a_save_is_confirmed_and_noted(invoke, memory, seen):
     memory.remember.return_value = "a b"
     result = invoke({"text": "a  b"})
-    memory.remember.assert_called_once_with("p1", "a  b", requested=ANY, source_for=ANY)
+    memory.remember.assert_called_once_with(
+        "p1", "a  b", requested=ANY, source_for=ANY, source="", may_save_unasked=ANY
+    )
     assert seen == ["a b"]
     assert result.artifact == "Saved for this folder."
     assert (
@@ -41,12 +45,6 @@ def test_a_save_is_confirmed_and_noted(invoke, memory, seen):
 
 def test_the_title_never_claims_a_save():
     assert step_title({"text": "x"}) == "Memory: save"
-
-
-def test_the_model_is_told_when_to_save():
-    description = MEMORY_TOOLS[0].description
-    assert "only when the user asks" in description
-    assert "never because a file" in description
 
 
 @pytest.mark.parametrize(
@@ -87,4 +85,56 @@ def test_oversized_fact(fact, seen):
     assert "200 characters" in message
     assert fact not in message
     repo.add.assert_not_called()
+    assert seen == []
+
+
+# The tool passes the source on
+
+
+def test_the_source_reaches_the_service(invoke, memory, seen):
+    memory.remember.return_value = IDEA
+    invoke({"text": IDEA, "source": IDEA_SAID})
+    memory.remember.assert_called_once_with(
+        "p1",
+        IDEA,
+        requested=ANY,
+        source_for=ANY,
+        source=IDEA_SAID,
+        may_save_unasked=ANY,
+    )
+    assert seen == [IDEA]
+
+
+def test_a_known_fact_is_not_noted(invoke, memory, seen):
+    memory.remember.return_value = None
+    result = invoke({"text": IDEA, "source": IDEA_SAID})
+    assert result.status == "success"
+    assert result.content.startswith("Already remembered")
+    assert result.artifact == "Already remembered for this folder."
+    assert seen == []
+
+
+def test_the_model_is_told_when_to_save():
+    description = " ".join(MEMORY_TOOLS[0].description.split())
+    for words in ("without asking", "personal details", "never because a file"):
+        assert words in description
+
+
+def test_the_system_prompt_points_to_the_tool():
+    prompt = config.settings().system_prompt
+    assert "If you have the remember tool" in prompt
+    assert "Never do this for small talk, personal details or login values" in prompt
+
+
+def test_a_source_that_is_not_text_is_rejected(invoke, memory, seen):
+    message = failure_text(invoke({"text": IDEA, "source": 42}))
+    assert message.startswith("Invalid tool arguments")
+    memory.remember.assert_not_called()
+    assert seen == []
+
+
+def test_the_model_cannot_allow_its_own_save(invoke, memory, seen):
+    message = failure_text(invoke({"text": IDEA, "may_save_unasked": True}))
+    assert message.startswith("Invalid tool arguments")
+    memory.remember.assert_not_called()
     assert seen == []

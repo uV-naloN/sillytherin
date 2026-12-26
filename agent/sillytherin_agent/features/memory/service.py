@@ -15,10 +15,13 @@ from sillytherin_agent.features.memory.constants import (
 from sillytherin_agent.features.memory.exceptions import MemoryRefused
 from sillytherin_agent.features.memory.repository import SqlMemories
 from sillytherin_agent.features.memory.rules import (
+    FactKind,
     classify_fact,
     clean_memory_text,
     confirmation_body,
+    is_known,
     memory_note,
+    refuse_unasked,
 )
 from sillytherin_agent.shared.errors import WorkspaceError
 
@@ -46,21 +49,29 @@ class MemoryService:
         *,
         requested: Callable[[str], bool],
         source_for: Callable[[str], str],
-    ) -> str:
-        """Persist the normalized fact and return only its display-safe notice."""
+        source: str = "",
+        may_save_unasked: Callable[[str, str], bool] = refuse_unasked,
+    ) -> str | None:
+        """Persist the normalized fact and return its display-safe notice; None when it was already known."""
         try:
             saved_key_match = self._contains_saved_key(text)
         except STORAGE_ERRORS as error:
             log.warning("Memory key lookup failed: %s", type(error).__name__)
             saved_key_match = None
-        kind = classify_fact(source_for(text), text, saved_key_match)
+        kind = classify_fact(source_for(text) or source, text, saved_key_match)
         if len(text) > MEMORY_TEXT_MAX:
             raise MemoryRefused(TOO_LONG_MESSAGE)
         cleaned = clean_memory_text(text)
-        if not requested(text):
+        asked = requested(text)
+        if not asked and not (
+            kind is FactKind.ORDINARY and may_save_unasked(text, source)
+        ):
             raise MemoryRefused(REQUEST_REQUIRED_MESSAGE)
         try:
-            self._memories.add(self._folder(project_id), cleaned)
+            folder = self._folder(project_id)
+            if not asked and is_known(cleaned, self._memories.texts(folder)):
+                return None
+            self._memories.add(folder, cleaned)
         except STORAGE_ERRORS as error:
             log.warning("Memory save failed: %s", type(error).__name__)
             raise MemoryRefused(WRITE_FAILED_MESSAGE) from None

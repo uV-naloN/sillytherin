@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from typing import Protocol
 
+from sillytherin_agent.features.memory.rules import refuse_unasked
+
 
 class MemoryAccess(Protocol):
     def remember(
@@ -12,7 +14,9 @@ class MemoryAccess(Protocol):
         *,
         requested: Callable[[str], bool],
         source_for: Callable[[str], str],
-    ) -> str: ...
+        source: str = "",
+        may_save_unasked: Callable[[str, str], bool] = refuse_unasked,
+    ) -> str | None: ...
 
     def note_for(self, project_id: str) -> str | None: ...
 
@@ -25,3 +29,4 @@ class MemoryToolContext(Protocol):
 
     requested: Callable[[str], bool]
     source_for: Callable[[str], str]
+    may_save_unasked: Callable[[str, str], bool]  # takes the fact and its source
