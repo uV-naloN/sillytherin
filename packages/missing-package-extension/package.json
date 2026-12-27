@@ -27,6 +27,7 @@
     "lib/**/*.js",
     "lib/**/*.json",
     "src/**/*.{ts,tsx}",
+    "src/recognised.json",
     "style/base.css",
     "style/index.css",
     "style/index.js"
