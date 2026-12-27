@@ -1,5 +1,7 @@
 """The memories table: one row per remembered fact, keyed by the real path of the opened folder."""
 
+from typing import NamedTuple
+
 from sqlalchemy import (
     CheckConstraint,
     Column,
@@ -25,4 +27,19 @@ memories = Table(
         f"length(text) BETWEEN 1 AND {MEMORY_TEXT_MAX}", name="text_length"
     ),
     UniqueConstraint("folder", "text"),
+    sqlite_autoincrement=True,  # another chat may still hold the id of a removed fact
 )
+
+
+class MemoryEntry(NamedTuple):
+    """One remembered fact and the id the model uses for it."""
+
+    memory_id: int
+    text: str
+
+
+class ForgottenFact(NamedTuple):
+    """A removed fact and the words that may be shown for it."""
+
+    text: str
+    notice: str

@@ -34,7 +34,7 @@ APP_TABLES = {
     "memories",
 }
 UNKNOWN_REVISION = "9999"
-LATEST_REVISION = "0009"
+LATEST_REVISION = "0010"
 
 
 def test_kaggle_source_migration_preserves_existing_dataset_links(root) -> None:
@@ -773,3 +773,52 @@ def test_downgrade_refuses_while_memories_exist(tmp_path):
     assert current_revisions(engine) == (LATEST_REVISION,)
     with engine.connect() as connection:
         assert connection.execute(text("SELECT text FROM memories")).scalar_one() == "x"
+
+
+# The upgrade keeps memories
+
+
+@pytest.fixture
+def upgraded(root):
+    """A database upgraded from the previous revision, with two memories and a gap in their ids."""
+    engine = db.database_for(root)
+    migrate(engine, command.downgrade, "0009")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO memories(pk,folder,text,created_at) "
+                "VALUES (1,'/a','one','then'), (4,'/b','four','later')"
+            )
+        )
+    migrate(engine, command.upgrade, "0010")
+    return engine
+
+
+def stored_memories(engine) -> list[tuple]:
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text("SELECT pk, folder, text, created_at FROM memories ORDER BY pk")
+        )
+        return [tuple(row) for row in rows]
+
+
+TWO_MEMORIES = [(1, "/a", "one", "then"), (4, "/b", "four", "later")]
+
+
+def test_migration_0010_keeps_memories_and_their_ids(upgraded):
+    assert stored_memories(upgraded) == TWO_MEMORIES
+
+
+def test_migration_0010_downgrade_keeps_memories(upgraded):
+    migrate(upgraded, command.downgrade, "0009")
+    assert stored_memories(upgraded) == TWO_MEMORIES
+    assert current_revisions(upgraded) == ("0009",)
+
+
+def test_migration_0010_never_reuses_a_removed_id(upgraded):
+    with upgraded.begin() as connection:
+        connection.execute(text("DELETE FROM memories WHERE pk = 4"))
+        connection.execute(
+            text("INSERT INTO memories(folder,text,created_at) VALUES ('/a','x','now')")
+        )
+    assert [row[0] for row in stored_memories(upgraded)] == [1, 5]

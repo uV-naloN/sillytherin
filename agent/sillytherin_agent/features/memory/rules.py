@@ -7,6 +7,9 @@ from enum import Enum
 from sillytherin_agent.features.memory.constants import (
     ACCESS_KEY_CONFIRMATION,
     BLANK_MESSAGE,
+    FORGOTTEN_ACCESS_KEY,
+    FORGOTTEN_FACT,
+    FORGOTTEN_PASSWORD,
     GENERIC_CONFIRMATION,
     MEMORY_TEXT_MAX,
     NOTE_HEADER,
@@ -14,6 +17,7 @@ from sillytherin_agent.features.memory.constants import (
     TOO_LONG_MESSAGE,
 )
 from sillytherin_agent.features.memory.exceptions import MemoryRefused
+from sillytherin_agent.features.memory.models import MemoryEntry
 
 
 def clean_memory_text(text: str) -> str:
@@ -26,12 +30,14 @@ def clean_memory_text(text: str) -> str:
     return cleaned
 
 
-def memory_note(texts: list[str]) -> str | None:
-    if not texts:
+def memory_note(entries: list[MemoryEntry]) -> str | None:
+    if not entries:
         return None
-    return "\n".join(
-        [NOTE_HEADER, *(f"- {json.dumps(text, ensure_ascii=False)}" for text in texts)]
+    facts = (
+        f"- [{memory_id}] {json.dumps(text, ensure_ascii=False)}"
+        for memory_id, text in entries
     )
+    return "\n".join([NOTE_HEADER, *facts])
 
 
 _REQUEST = re.compile(
@@ -263,3 +269,179 @@ def is_known(cleaned: str, texts: list[str]) -> bool:
     """Whether the folder already has this fact, apart from case and a final full stop."""
     wanted = cleaned.casefold().rstrip(".")
     return any(text.casefold().rstrip(".") == wanted for text in texts)
+
+
+_POLITE = r"(?:(?:can|could|would) you )?(?:please )?"
+_FORGET_REQUEST = re.compile(
+    rf"{_POLITE}(?:forget|delete|remove|erase|clear|(?:do not|don't) remember)\b(.*)"
+)
+_REPLACE_REQUEST = re.compile(
+    rf"{_POLITE}(?:replace|change|update) (.+?) (?:with|to) (\S+)", re.IGNORECASE
+)
+_KEY_WORD = re.compile(r"\b(?:key|token)\b", re.IGNORECASE)
+_SECRET_WORDS = frozenset(
+    [
+        "password",
+        "passphrase",
+        "passwd",
+        "key",
+        "token",
+        "secret",
+        "credential",
+        "credentials",
+        "login",
+    ]
+)
+# Words of a request that do not tell one stored secret from another.
+_FILLER_WORDS = _SECRET_WORDS | frozenset(
+    [
+        "my",
+        "our",
+        "your",
+        "the",
+        "a",
+        "this",
+        "that",
+        "it",
+        "old",
+        "new",
+        "current",
+        "saved",
+        "remembered",
+        "stored",
+        "for",
+        "of",
+        "to",
+        "in",
+        "on",
+        "from",
+        "please",
+        "anymore",
+        "now",
+        "again",
+        "api",
+        "access",
+        "private",
+    ]
+)
+_AGE_WORD = re.compile(r"\b(?:new|old|current)\s+", re.IGNORECASE)
+
+
+def refuse_secret_forget(_secret: str) -> bool:
+    """The default: without a running message, no password or key is forgotten."""
+    return False
+
+
+def refuse_secret_replacement(_old: str, _new: str) -> bool:
+    """The default: without a running message, no password or key is replaced."""
+    return False
+
+
+def allows_secret_forget(secret: str, *, user_text: str) -> bool:
+    """Whether the user's latest message asks to forget this stored password or key."""
+    requests = (
+        _FORGET_REQUEST.fullmatch(_plain(clause))
+        for clause in _CLAUSE_END.split(user_text)
+    )
+    return any(request and names_secret(request[1], secret) for request in requests)
+
+
+def allows_secret_replacement(
+    old: str,
+    new: str,
+    *,
+    user_text: str,
+    prior_user_messages: tuple[str, ...],
+) -> bool:
+    """Whether the user asked to give this secret exactly this new value."""
+    value = _changed_value(old, new)
+    if not value:
+        return False
+    if requests_fact(user_text, new, prior_user_messages):
+        return True
+    requests = (
+        _REPLACE_REQUEST.fullmatch(" ".join(clause.split()))
+        for clause in _CLAUSE_END.split(user_text)
+    )
+    return any(
+        request and request[2] == value and names_secret(request[1], old)
+        for request in requests
+    )
+
+
+def _changed_value(old: str, new: str) -> str:
+    """The new word when exactly one word differs; the case of a first letter alone is no difference."""
+    before, after = (_AGE_WORD.sub("", text).split() for text in (old, new))
+    if len(before) != len(after):
+        return ""
+    changed = [
+        now
+        for was, now in zip(before, after, strict=True)
+        if was[1:] != now[1:] or was[:1].casefold() != now[:1].casefold()
+    ]
+    return changed[0] if len(changed) == 1 else ""
+
+
+def names_secret(target: str, secret: str) -> bool:
+    """Whether the words of a request describe this stored secret and no other."""
+    is_password = bool(_PASSWORD.search(secret))
+    is_key = bool(_KEY_WORD.search(secret) or _TOKEN.search(secret))
+    if _PASSWORD.search(target) and is_key and not is_password:
+        return False
+    if _KEY_WORD.search(target) and is_password and not is_key:
+        return False
+    stored = {_bare_word(word) for word in secret.split()}
+    words = {_bare_word(word) for word in target.split()} - {""}
+    described = words - _FILLER_WORDS
+    if not described <= stored:
+        return False
+    # Without a word such as "password", only a secret that has none itself can be meant.
+    return bool(words & _SECRET_WORDS) or (
+        bool(described) and not stored & _SECRET_WORDS
+    )
+
+
+_ALL_FACTS = (
+    r"(?:everything|(?:it|them) all|all(?: of (?:it|them|this|that))?"
+    r"|(?:all|every)(?: of)?(?: (?:my|your|our|the|these|those))?(?: (?:saved|remembered|stored))?"
+    r" (?:memory|memories|facts?|things?)"
+    r"|(?:(?:my|your|our|the) )?memories|(?:(?:my|your|our|the|the (?:whole|entire)|this folder's) )?memory)"
+)
+# What may follow without narrowing the request to one topic.
+_ALL_TAIL = (
+    r"(?: (?:(?:that )?(?:you|we|i)(?:'ve| have)? (?:know|remember(?:ed)?|saved|stored|said|told you)"
+    r"|(?:about|in|from|for) (?:me|us|(?:this|the|my|our) (?:project|folder|chat|memory))"
+    r"|(?:except|apart from|besides) .+|please|now|again|completely|so far))*"
+)
+_FORGET_EVERYTHING = re.compile(
+    rf"\b(?:forget|delete|remove|erase|clear|wipe|reset|drop) (?:about )?{_ALL_FACTS}{_ALL_TAIL}$"
+)
+# The likely answer when the assistant asks which fact is meant.
+_ALL_OF_THEM = re.compile(
+    r"(?:yes )?(?:everything|all(?: of (?:it|them))?)(?: please)?"
+)
+
+
+def asks_to_forget_everything(user_text: str) -> bool:
+    """Whether the message asks to clear the whole memory; everything about one topic does not count."""
+    clauses = (_plain(clause).strip(" .,!?") for clause in _CLAUSE_END.split(user_text))
+    return any(
+        _FORGET_EVERYTHING.search(clause) or _ALL_OF_THEM.fullmatch(clause)
+        for clause in clauses
+    )
+
+
+def forgotten_body(text: str, kind: FactKind) -> str:
+    """The words shown for a removed fact; never the value of a secret."""
+    if kind is FactKind.ORDINARY:
+        return text
+    if kind is FactKind.PASSWORD:
+        return FORGOTTEN_PASSWORD
+    if kind is FactKind.ACCESS_KEY:
+        return FORGOTTEN_ACCESS_KEY
+    return FORGOTTEN_FACT
+
+
+def replacement_body(saved: str, old: str, old_kind: FactKind) -> str:
+    """The saved line's text, followed by the replaced fact unless that was a secret."""
+    return f"{saved} (Replaced: {old})" if old_kind is FactKind.ORDINARY else saved

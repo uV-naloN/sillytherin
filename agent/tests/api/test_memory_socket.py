@@ -22,7 +22,19 @@ from sillytherin_agent.shared.clock import utc_now
 from tests.fakes.app import OWN_PAGE, PORT, events_until, open_tab, send_message
 from tests.fakes.scripted_chat_model import reasoning_chunk, text_chunk, tool_call_chunk
 from tests.features.chat_history.test_reopen_chat import open_saved_tab
-from tests.features.memory.conftest import IDEA, IDEA_SAID
+from tests.features.memory.conftest import (
+    CHANGED_MIND,
+    CONNECT,
+    FORGET_TARGET,
+    IDEA,
+    IDEA_SAID,
+    NEW_PASSWORD,
+    NEW_PLAN,
+    NEW_PLAN_SAID,
+    PASSWORD,
+    TARGET,
+    ids,
+)
 
 FACT = "The target column is price."
 
@@ -220,3 +232,79 @@ def test_a_reopened_chat_shows_the_unasked_line(saved_unasked, app_on):
 def test_another_folder_does_not_know_an_unasked_fact(saved_unasked, app_on, model):
     with app_on("b") as client:
         assert IDEA not in str(ask(client, model))
+
+
+# Later chats after a change
+
+
+@pytest.fixture
+def send_change(app_on, model, services, tmp_path):
+    """One chat in folder a whose message makes the model call these tools on a known fact."""
+
+    def send(fact, message, calls_for, ends_with="chat.message"):
+        repo, folder = SqlMemories(services.root, utc_now), str(tmp_path / "a")
+        repo.add(folder, fact)
+        model.scripts += [calls_for(ids(repo, folder)[fact]), [text_chunk("OK")]]
+        with app_on("a") as client, open_tab(client) as tab:
+            chat_id = tab.receive_json()["chat_id"]
+            send_message(tab, message)
+            events_until(tab, ends_with)
+        return chat_id
+
+    return send
+
+
+def forget_call(memory_id):
+    return [tool_call_chunk("forget", {"memory_id": memory_id})]
+
+
+def replace_call(fact, source=""):
+    return lambda memory_id: [
+        tool_call_chunk(
+            "remember", {"text": fact, "source": source, "replaces": memory_id}
+        )
+    ]
+
+
+def test_a_new_chat_knows_only_the_new_plan(send_change, app_on, model):
+    send_change(IDEA, CHANGED_MIND, replace_call(NEW_PLAN, NEW_PLAN_SAID))
+    with app_on("a") as client:
+        request = str(ask(client, model))
+    assert NEW_PLAN in request and IDEA not in request
+
+
+def test_a_new_chat_does_not_know_a_forgotten_fact(send_change, app_on, model):
+    send_change(TARGET, FORGET_TARGET, forget_call)
+    with app_on("a") as client:
+        assert TARGET not in str(ask(client, model))
+
+
+def test_a_reopened_chat_shows_the_forgotten_line(send_change, app_on):
+    chat_id = send_change(TARGET, FORGET_TARGET, forget_call)
+    with app_on("a") as client, open_saved_tab(client, chat_id, "default") as tab:
+        assert tab.receive_json()["messages"][-1]["text"] == "Forgotten: " + TARGET
+
+
+def test_another_folder_still_knows_a_forgotten_fact(
+    send_change, app_on, model, services, tmp_path
+):
+    SqlMemories(services.root, utc_now).add(str(tmp_path / "b"), TARGET)
+    send_change(TARGET, FORGET_TARGET, forget_call)
+    with app_on("b") as client:
+        assert TARGET in str(ask(client, model))
+
+
+def test_a_new_chat_gets_only_the_new_password(send_change, app_on, model):
+    message = "Replace my password with xyz789"
+    send_change(PASSWORD, message, replace_call(NEW_PASSWORD))
+    with app_on("a") as client:
+        request = str(ask(client, model))
+    assert "xyz789" in request and "abc123" not in request
+
+
+def test_connecting_leaves_the_old_password_for_later_chats(send_change, app_on, model):
+    change = replace_call(NEW_PASSWORD, CONNECT)
+    send_change(PASSWORD, CONNECT, change, ends_with="reply.ended")
+    with app_on("a") as client:
+        request = str(ask(client, model))
+    assert "abc123" in request and "xyz789" not in request

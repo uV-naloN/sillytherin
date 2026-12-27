@@ -1,1 +1,1 @@
-"""The memory tool: save one fact for the open folder."""
+"""The memory tools: save or replace one fact for the open folder, or forget one."""

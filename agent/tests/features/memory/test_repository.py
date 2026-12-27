@@ -10,6 +10,7 @@ from sillytherin_agent.db import engine as db
 from sillytherin_agent.features.memory.exceptions import MemoryRefused
 from sillytherin_agent.features.memory.repository import SqlMemories
 from sillytherin_agent.shared.clock import utc_now
+from tests.features.memory.conftest import ids
 
 
 def test_a_saved_memory_reads_back_after_reopening_the_database(tmp_path):
@@ -78,3 +79,75 @@ def test_concurrent_saves_share_the_last_slot(repo):
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sum(pool.map(save, ["one", "two"])) == 1
     assert len(repo.texts("/a")) == 256
+
+
+# One row changes, in one folder
+
+
+@pytest.fixture
+def three(repo):
+    """The ids of three facts saved in folder /a."""
+    for value in ("one", "two", "three"):
+        repo.add("/a", value)
+    return ids(repo, "/a")
+
+
+def test_entries_carry_ids_in_insertion_order(repo, three):
+    entries = repo.entries("/a")
+    assert [entry.text for entry in entries] == ["one", "two", "three"]
+    numbers = [entry.memory_id for entry in entries]
+    assert numbers == sorted(set(numbers))
+
+
+def test_remove_deletes_one_row(repo, three):
+    assert repo.remove("/a", three["two"]) is True
+    assert repo.texts("/a") == ["one", "three"]
+
+
+def test_replace_swaps_one_row_under_a_new_id(repo, three):
+    assert repo.replace("/a", three["two"], "new") is True
+    assert repo.texts("/a") == ["one", "three", "new"]
+    assert ids(repo, "/a")["new"] > max(three.values())
+
+
+def test_replace_works_in_a_full_folder(repo):
+    for i in range(256):
+        repo.add("/a", str(i))
+    assert repo.replace("/a", ids(repo, "/a")["7"], "new") is True
+    texts = repo.texts("/a")
+    assert len(texts) == 256
+    assert "new" in texts and "7" not in texts
+
+
+def test_replacing_with_a_known_text_keeps_one_copy(repo, three):
+    assert repo.replace("/a", three["two"], "one") is True
+    assert repo.texts("/a") == ["one", "three"]
+
+
+def test_a_removed_id_is_never_given_out_again(repo, three):
+    repo.remove("/a", three["three"])
+    repo.add("/a", "four")
+    assert ids(repo, "/a")["four"] > three["three"]
+
+
+def assert_nothing_changes(repo, folder, memory_id, before):
+    assert repo.text_of(folder, memory_id) is None
+    assert repo.remove(folder, memory_id) is False
+    assert repo.replace(folder, memory_id, "new") is False
+    assert ids(repo, "/a") == before
+
+
+def test_an_id_from_another_folder_changes_nothing(repo, three):
+    assert repo.text_of("/a", three["two"]) == "two"
+    assert_nothing_changes(repo, "/b", three["two"], three)
+    assert repo.texts("/b") == []
+
+
+def test_a_missing_id_changes_nothing(repo, three):
+    assert_nothing_changes(repo, "/a", 999, three)
+
+
+def test_a_failed_replace_keeps_the_old_row(repo, three):
+    with pytest.raises(IntegrityError):
+        repo.replace("/a", three["two"], "x" * 201)
+    assert ids(repo, "/a") == three

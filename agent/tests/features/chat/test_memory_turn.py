@@ -7,12 +7,23 @@ from sillytherin_agent.bootstrap import bind_tools, memory_bindings
 from sillytherin_agent.features.chat.service.session_init import feature_toggles
 from sillytherin_agent.features.memory.constants import FULL_MESSAGE
 from sillytherin_agent.features.memory.exceptions import MemoryRefused
+from sillytherin_agent.features.memory.repository import SqlMemories
+from sillytherin_agent.shared.clock import utc_now
 from tests.fakes.agent import PLAIN, history_of, ready_chat
 from tests.fakes.scripted_chat_model import HANG, text_chunk, tool_call_chunk
 from tests.features.memory.conftest import (
+    CHANGED_MIND,
+    CONNECT,
     DECISION,
     DECISION_SAID,
+    FORGET_TARGET,
+    IDEA,
+    NEW_PASSWORD,
+    NEW_PLAN,
+    NEW_PLAN_SAID,
+    TARGET,
     explicit_request,
+    ids,
     memory_for,
 )
 
@@ -26,9 +37,14 @@ def memory(tmp_path, turn_services):
     return turn_services.memory
 
 
-def save(fact=FACT, index=0, source=""):
+def save(fact=FACT, index=0, source="", replaces=None):
+    arguments = {"text": fact, "source": source, "replaces": replaces}
+    return tool_call_chunk("remember", arguments, f"call-{index + 1}", index)
+
+
+def forget(memory_id, index=0):
     return tool_call_chunk(
-        "remember", {"text": fact, "source": source}, f"call-{index + 1}", index
+        "forget", {"memory_id": memory_id}, f"call-{index + 1}", index
     )
 
 
@@ -96,7 +112,7 @@ def test_a_failed_reply_keeps_its_line(memory, scripted, run_one_turn):
 
 def test_saving_works_with_every_switch_off(memory, scripted, run_one_turn):
     run_one_turn(ready_chat(settings={"web_search": False, "notebook": False}))
-    assert scripted.tool_names(0) == ["remember"]
+    assert scripted.tool_names(0) == ["remember", "forget"]
 
 
 def test_a_model_without_tools_recalls_but_cannot_save(memory, scripted, run_one_turn):
@@ -307,3 +323,157 @@ def test_the_answer_to_a_password_question_shows_nothing(
     scripted.scripts += [[text_chunk("What is the password?")]]
     run = run_one_turn(text="connect to the database")
     assert_not_saved("hunter2", "The login is hunter2", "hunter2", run.chat)
+
+
+# A whole reply that replaces or forgets
+
+
+@pytest.fixture
+def known(memory, tmp_path):
+    """The ids of the facts that the folder already remembers."""
+    for fact in (IDEA, TARGET, PASSWORD):
+        memory.remember("p1", fact, **explicit_request(fact))
+    return ids(SqlMemories(tmp_path, utc_now), str((tmp_path / "a").resolve()))
+
+
+def forgotten_line(fact=TARGET):
+    return {"role": "notice", "content": f"Forgotten: {fact}"}
+
+
+def notices(run):
+    return [row for row in history_of(run) if row["role"] == "notice"]
+
+
+def new_plan(known, index=0):
+    return save(NEW_PLAN, index, NEW_PLAN_SAID, known[IDEA])
+
+
+REPLACED = f"{NEW_PLAN} (Replaced: {IDEA})"
+
+
+def test_a_replacement_shows_one_line(memory, known, scripted, run_one_turn):
+    scripted.scripts += [[new_plan(known)], [text_chunk("OK")]]
+    view = AsyncMock()
+    run = run_one_turn(text=CHANGED_MIND, settings=view)
+    assert history_of(run)[-1] == notice(REPLACED)
+    assert notices(run) == [notice(REPLACED)]
+    view.show_remembered.assert_awaited_once_with(notice(REPLACED)["content"])
+    note = memory.note_for("p1")
+    assert NEW_PLAN in note and TARGET in note and IDEA not in note
+
+
+def test_a_new_fact_can_be_saved_after_the_old_one_was_forgotten(
+    memory, known, scripted, run_one_turn
+):
+    scripted.scripts += [
+        [forget(known[IDEA])],
+        [save(NEW_PLAN, source=NEW_PLAN_SAID)],
+        [text_chunk("OK")],
+    ]
+    run = run_one_turn(text=CHANGED_MIND, settings=AsyncMock())
+    assert notices(run) == [forgotten_line(IDEA), notice(NEW_PLAN)]
+    note = memory.note_for("p1")
+    assert NEW_PLAN in note and IDEA not in note
+
+
+def test_forgetting_shows_what_was_forgotten(memory, known, scripted, run_one_turn):
+    scripted.scripts += [[forget(known[TARGET])], [text_chunk("OK")]]
+    view = AsyncMock()
+    run = run_one_turn(text=FORGET_TARGET, settings=view)
+    assert notices(run) == [forgotten_line()]
+    view.show_remembered.assert_awaited_once_with(forgotten_line()["content"])
+    assert TARGET not in memory.note_for("p1")
+
+
+def test_changes_are_shown_in_order(memory, known, scripted, run_one_turn):
+    calls = [forget(known[TARGET]), new_plan(known, 1)]
+    scripted.scripts += [calls, [text_chunk("OK")]]
+    message = f"{FORGET_TARGET}. {CHANGED_MIND}"
+    run = run_one_turn(text=message, settings=AsyncMock())
+    assert history_of(run)[-2:] == [forgotten_line(), notice(REPLACED)]
+
+
+def test_a_stopped_reply_keeps_its_forgotten_line(
+    memory, known, scripted, run_one_turn, turn_runner
+):
+    scripted.scripts += [[forget(known[TARGET])], [HANG]]
+
+    async def stop(*args, **kwargs):
+        task = asyncio.create_task(turn_runner(*args, **kwargs))
+        async with asyncio.timeout(5):
+            while len(scripted.requests) < 2 and not task.done():
+                await asyncio.sleep(0.001)
+            task.cancel()
+            await task
+
+    run = run_one_turn(text=FORGET_TARGET, run_reply=stop, settings=AsyncMock())
+    assert history_of(run)[-1] == forgotten_line()
+    assert TARGET not in memory.note_for("p1")
+
+
+def test_a_failed_reply_keeps_its_forgotten_line(known, scripted, run_one_turn):
+    scripted.scripts += [[forget(known[TARGET])], [RuntimeError("failed")]]
+    run = run_one_turn(text=FORGET_TARGET, settings=AsyncMock())
+    assert history_of(run)[-2]["content"].startswith("Error:")
+    assert history_of(run)[-1] == forgotten_line()
+
+
+def test_connecting_leaves_the_password(memory, known, scripted, run_one_turn, caplog):
+    before = memory.note_for("p1")
+    change = save(NEW_PASSWORD, 1, CONNECT, known[PASSWORD])
+    scripted.scripts += [[forget(known[PASSWORD]), change], [text_chunk("OK")]]
+    view = AsyncMock()
+    run = run_one_turn(text=CONNECT, settings=view)
+    assert history_of(run)[-1]["content"] == "OK"
+    assert "asks for that by name" in str(history_of(run))
+    assert "explicit request" in str(history_of(run))
+    view.show_remembered.assert_not_awaited()
+    assert memory.note_for("p1") == before
+    assert "xyz789" not in caplog.text
+
+
+def test_forget_everything_removes_nothing(memory, known, scripted, run_one_turn):
+    before = memory.note_for("p1")
+    calls = [forget(memory_id, i) for i, memory_id in enumerate(known.values())]
+    scripted.scripts += [calls, [text_chunk("Which one?")]]
+    run = run_one_turn(text="forget everything", settings=AsyncMock())
+    assert history_of(run)[-1]["content"] == "Which one?"
+    assert "never cleared all at once" in str(history_of(run))
+    assert memory.note_for("p1") == before
+
+
+def test_an_unknown_id_shows_nothing(memory, known, scripted, run_one_turn):
+    before = memory.note_for("p1")
+    scripted.scripts += [[forget(999)], [text_chunk("OK")]]
+    run = run_one_turn(text=FORGET_TARGET, settings=AsyncMock())
+    assert history_of(run)[-1]["content"] == "OK"
+    assert "no memory with that id" in str(history_of(run))
+    assert memory.note_for("p1") == before
+
+
+def test_a_forgotten_fact_is_not_saved_again_in_the_same_reply(
+    memory, known, scripted, run_one_turn
+):
+    scripted.scripts += [
+        [forget(known[TARGET])],
+        [save(TARGET, source="the target column")],
+        [text_chunk("OK")],
+    ]
+    run = run_one_turn(text=FORGET_TARGET, settings=AsyncMock())
+    assert notices(run) == [forgotten_line()]
+    assert TARGET not in memory.note_for("p1")
+
+
+def test_a_forgotten_fact_is_not_saved_again_in_the_next_reply(
+    memory, known, scripted, run_one_turn
+):
+    scripted.scripts += [
+        [forget(known[TARGET])],
+        [text_chunk("OK")],
+        [save(TARGET, source=FORGET_TARGET)],
+        [text_chunk("OK")],
+    ]
+    run = run_one_turn(text=FORGET_TARGET, settings=AsyncMock())
+    run_one_turn(run.chat, text="thanks", settings=AsyncMock())
+    assert notices(run) == [forgotten_line()]
+    assert TARGET not in memory.note_for("p1")
