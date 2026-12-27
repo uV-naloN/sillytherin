@@ -91,4 +91,5 @@ repos:
         name: integrity
         entry: 'npm run integrity --force'
         language: system
+        pass_filenames: false
         stages: [pre-push]
