@@ -38,6 +38,8 @@ from sillytherin_agent.features.chat.service.session_init import (
     switches_for,
 )
 from sillytherin_agent.features.chat.service.turn import (
+    FORGOTTEN_PREFIX,
+    REMEMBERED_PREFIX,
     TurnServices,
     memory_messages,
     previous_reply,
@@ -77,15 +79,22 @@ from sillytherin_agent.features.kaggle.repository import TokenFile
 from sillytherin_agent.features.kaggle.service import KaggleAccountService
 from sillytherin_agent.features.llm_provider.repository import PickFile
 from sillytherin_agent.features.llm_provider.service import LlmProviderService
+from sillytherin_agent.features.memory.models import ForgottenFact
 from sillytherin_agent.features.memory.repository import SqlMemories
 from sillytherin_agent.features.memory.rules import (
+    allows_secret_forget,
+    allows_secret_replacement,
     allows_unasked_save,
+    asks_to_forget_everything,
+    is_known,
+    refuse_secret_forget,
+    refuse_secret_replacement,
     refuse_unasked,
     requested_source,
     requests_fact,
 )
 from sillytherin_agent.features.memory.service import MemoryService
-from sillytherin_agent.features.memory.tools import remember
+from sillytherin_agent.features.memory.tools import forget, remember
 from sillytherin_agent.features.memory.tools.protocols import MemoryAccess
 from sillytherin_agent.features.notebook.clients import KernelRegistry
 from sillytherin_agent.features.notebook.schemas import NotebookProps
@@ -155,7 +164,10 @@ WORKSPACE_TOOLS: tuple[BaseTool, ...] = tuple(
         edit_file.open_file_edit,
     )
 )
-MEMORY_TOOLS: tuple[BaseTool, ...] = (with_safe_error_text(remember.remember),)
+MEMORY_TOOLS: tuple[BaseTool, ...] = (
+    with_safe_error_text(remember.remember),
+    with_safe_error_text(forget.forget),
+)
 _STEP_TITLE_FUNCTIONS = (
     web_search.step_title,
     read_page.step_title,
@@ -172,6 +184,7 @@ _STEP_TITLE_FUNCTIONS = (
     open_file.step_title,
     edit_file.step_title,
     remember.step_title,
+    forget.step_title,
 )
 _STEP_TITLES = {
     native_tool.name: (native_tool, step_title)
@@ -333,6 +346,10 @@ def ignore_remembered(_text: str) -> None:
     """The default: nobody is told which fact was saved."""
 
 
+def ignore_forgotten(_fact: ForgottenFact) -> None:
+    """The default: nobody is told which fact was removed."""
+
+
 @dataclass(frozen=True)
 class TurnToolContext:
     """What a tool gets from the running message, through LangChain's runtime context; never shown to the model."""
@@ -375,6 +392,12 @@ class TurnToolContext:
     may_save_unasked: Callable[[str, str], bool] = refuse_unasked
     note_remembered: Callable[[str], None] = (
         ignore_remembered  # told each fact the memory tool saved
+    )
+    may_replace_secret: Callable[[str, str], bool] = refuse_secret_replacement
+    may_forget_secret: Callable[[str], bool] = refuse_secret_forget
+    forget_everything: bool = False  # the user asked to clear the whole memory
+    note_forgotten: Callable[[ForgottenFact], None] = (
+        ignore_forgotten  # told each fact the memory tool removed
     )
 
 
@@ -421,10 +444,17 @@ def build_tool_context_factory(
         page_notebook = chat.get(PAGE_NOTEBOOK_KEY)
         page_files = chat.get(PAGE_FILES_KEY)
         project_id = project_for(chat)
-        remembered = chat.get(REMEMBERED_KEY)
+        queued = chat.get(REMEMBERED_KEY)
+        lines = queued if isinstance(queued, list) else []
+        forgotten: list[str] = []  # kept for this reply only
         messages = memory_messages(chat)
         current = messages[-1] if messages else ""
         prior = messages[:-1]
+
+        def note_forgotten(fact: ForgottenFact) -> None:
+            forgotten.append(fact.text)
+            lines.append(FORGOTTEN_PREFIX + fact.notice)
+
         return TurnToolContext(
             notebook=page_notebook or notebook,
             datasets=datasets,
@@ -447,16 +477,25 @@ def build_tool_context_factory(
             approve_edit=edit_file.ask_approval,
             requested=partial(requests_fact, current, prior_user_messages=prior),
             source_for=partial(requested_source, current, prior_user_messages=prior),
-            may_save_unasked=lambda fact, source: allows_unasked_save(
-                fact,
-                source,
+            may_save_unasked=lambda fact, source: (
+                not is_known(fact, forgotten)
+                and allows_unasked_save(
+                    fact,
+                    source,
+                    user_text=current,
+                    prior_user_messages=prior,
+                    previous_reply=previous_reply(chat),
+                )
+            ),
+            note_remembered=lambda fact: lines.append(REMEMBERED_PREFIX + fact),
+            may_replace_secret=partial(
+                allows_secret_replacement,
                 user_text=current,
                 prior_user_messages=prior,
-                previous_reply=previous_reply(chat),
             ),
-            note_remembered=remembered.append
-            if isinstance(remembered, list)
-            else ignore_remembered,
+            may_forget_secret=partial(allows_secret_forget, user_text=current),
+            forget_everything=asks_to_forget_everything(current),
+            note_forgotten=note_forgotten,
         )
 
     return tool_context_for

@@ -80,6 +80,7 @@ from sillytherin_agent.features.provider_keys.rules import hide_key
 from sillytherin_agent.shared.ui import FeatureToggles
 
 REMEMBERED_PREFIX = "Remembered: "
+FORGOTTEN_PREFIX = "Forgotten: "
 EMPTY_ANSWER = "(The model returned an empty response.)"
 OPENROUTER_RELAY_NOTICE = "OpenRouter couldn’t route this request. Try sending your message again in a moment."
 log = logging.getLogger("uvicorn.error").getChild("turn")
@@ -315,12 +316,11 @@ async def run_turn(
 
 
 async def show_remembered(chat: ChatState, history: list, view: SettingsView) -> None:
-    """One "Remembered: …" line per fact this reply saved: kept in the history as a notice, and sent to the page."""
-    facts = chat.get(REMEMBERED_KEY)
+    """One line per fact this reply saved or forgot: kept in the history as a notice, and sent to the page."""
+    lines = chat.get(REMEMBERED_KEY)
     chat.set(REMEMBERED_KEY, None)
-    if isinstance(facts, list):
-        for fact in facts:
-            text = REMEMBERED_PREFIX + fact
+    if isinstance(lines, list):
+        for text in lines:
             history.append({"role": NOTICE_ROLE, "content": text})
             await view.show_remembered(text)
 
