@@ -129,8 +129,8 @@ async def notebook_run(
 
     The Jupyter kernel has numpy, pandas and matplotlib; files live in the working folder. Variables persist
     between runs. Code is added as a new cell. Returns the printed output, the last value or the error.
-    Before writing a data file, check dataset_list: when the project already has matching data, load it from
-    its path; write a new copy only when the user asks for one.
+    Before writing a data file, check dataset_list: when the project already has matching data, load it with
+    its load_code; write a new copy only when the user asks for one.
     Add only one meaningful new step per cell and per tool round. Reuse live imports and variables from notebook_read,
     including user-run cells; avoid repeated setup and unrequested diagnostics. The first cell may set up needed data.
     After a runtime error, read current state and use notebook_edit on that failed cell instead of adding a duplicate.
