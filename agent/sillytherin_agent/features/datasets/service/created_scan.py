@@ -39,19 +39,23 @@ def scan_data_files(
     folders_to_visit: list[tuple[Path, str]] = [(files_dir, "")]
     while folders_to_visit:
         folder, relative_folder = folders_to_visit.pop()
-        for entry in _listable_entries(folder, is_top_level=not relative_folder):
+        for entry in listable_entries(
+            folder, skipped_name=None if relative_folder else POOL_LINKS_DIR
+        ):
             relative_path = relative_folder + entry.name
             if entry.is_dir(follow_symlinks=False):
                 folders_to_visit.append((Path(entry.path), relative_path + "/"))
             elif entry.is_file(follow_symlinks=False) and is_data_file(
                 entry.name, extensions
             ):
-                found.append(_snapshot_of(entry, relative_path))
+                found.append(snapshot_of(entry, relative_path))
     return sorted(found, key=lambda snapshot: snapshot.path)
 
 
-def _listable_entries(folder: Path, is_top_level: bool) -> list[os.DirEntry]:
-    """Entries the scan may look at: no symlinks, no hidden names, not the pool links."""
+def listable_entries(
+    folder: Path, skipped_name: str | None = None
+) -> list[os.DirEntry]:
+    """Entries a scan may look at: no symlinks, no hidden names, not `skipped_name`."""
     try:
         with os.scandir(folder) as entries:
             return [
@@ -59,14 +63,14 @@ def _listable_entries(folder: Path, is_top_level: bool) -> list[os.DirEntry]:
                 for entry in entries
                 if not entry.is_symlink()
                 and not entry.name.startswith(".")
-                and not (is_top_level and entry.name == POOL_LINKS_DIR)
+                and entry.name != skipped_name
                 and _is_storable_path(entry.name)
             ]
     except (FileNotFoundError, NotADirectoryError, PermissionError):
         return []  # removed or locked while scanning: picked up by the next run
 
 
-def _snapshot_of(entry: os.DirEntry, relative_path: str) -> FileSnapshot:
+def snapshot_of(entry: os.DirEntry, relative_path: str) -> FileSnapshot:
     stat = entry.stat(follow_symlinks=False)
     return FileSnapshot(
         path=relative_path,

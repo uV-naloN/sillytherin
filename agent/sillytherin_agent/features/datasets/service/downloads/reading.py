@@ -23,6 +23,11 @@ from sillytherin_agent.features.datasets.service.downloads.constants import (
     VIEW_FILES_MAX,
 )
 from sillytherin_agent.features.datasets.service.downloads.state import DatasetState
+from sillytherin_agent.features.datasets.service.open_folder import (
+    open_folder_views,
+)
+from sillytherin_agent.features.workspace.constants import LAB_ROOT_LABEL
+from sillytherin_agent.features.workspace.models import WorkspaceRoot
 from sillytherin_agent.shared.errors import ErrorCode, WorkspaceError
 
 
@@ -82,8 +87,18 @@ class DatasetReading(Generic[PanelSnapshot]):
         if self.state.created.sync(project_id, by):
             self.state.rev += 1
 
+    def _lab_root(self, project_id: str) -> WorkspaceRoot | None:
+        """The folder open in JupyterLab; None for the built-in notebook."""
+        if self.state.open_folder is None:
+            return None
+        root = self.state.open_folder(project_id)
+        return root if root.label == LAB_ROOT_LABEL else None
+
     def list_for_model(self, project_id: str) -> list[DatasetRecordView]:
-        """dataset_list result: every dataset with status, progress and /work paths."""
+        """dataset_list result: the open folder's data files in JupyterLab, else every dataset of the project."""
+        lab_root = self._lab_root(project_id)
+        if lab_root is not None:
+            return open_folder_views(lab_root)
         users = self.state.users_by_entry()
         downloaded = [
             self._view(project_id, d, users) for d in self.state.load(project_id)
@@ -91,8 +106,13 @@ class DatasetReading(Generic[PanelSnapshot]):
         return downloaded + self.state.created.model_views(project_id)
 
     def project_refs(self, project_id: str) -> dict[str, DatasetRecordView]:
-        """ "hf:<id>" / "zenodo:<id>" → this project's own row for that catalog entry; link and created rows left out."""
+        """ "hf:<id>" / "zenodo:<id>" → this project's own row for that catalog entry; link and created rows left out.
+
+        Empty in JupyterLab: files in the open folder have no catalog reference.
+        """
         try:
+            if self._lab_root(project_id) is not None:
+                return {}
             datasets = self.state.load(project_id)
         except WorkspaceError:
             return {}  # unknown project
@@ -108,7 +128,12 @@ class DatasetReading(Generic[PanelSnapshot]):
         return refs
 
     def needs_description(self, project_id: str) -> list[DatasetRecordView]:
-        """Ready rows that say nothing about themselves and may be looked at freely (describe "write")."""
+        """Ready rows that say nothing about themselves and may be looked at freely (describe "write").
+
+        None in JupyterLab: there is no row to keep a description on.
+        """
+        if self._lab_root(project_id) is not None:
+            return []
         return [
             v for v in self.list_for_model(project_id) if v.get("describe") == "write"
         ]

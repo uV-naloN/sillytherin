@@ -237,6 +237,90 @@ def test_list_uses_only_this_projects_datasets(tmp_path):
     assert "b_only" not in result.artifact and "b_only" not in result.content
 
 
+# ---- `dataset_list` in JupyterLab lists the open folder · unit
+# Baseline: one open-folder row, path ./wine.csv
+
+
+def open_folder_record(name="wine.csv", **over) -> dict:
+    path = f"./{name}"
+    return created_record(
+        name, **{"path": path, "files": [path], "origin": "open_folder", **over}
+    )
+
+
+def many(count: int, make=open_folder_record) -> list[dict]:
+    return [make(f"part-{number:03}.csv") for number in range(count)]
+
+
+def test_list_gives_an_open_folder_file_with_the_reuse_rules():
+    shown, data = list_tool(open_folder_record())
+    assert (
+        shown
+        == "- wine.csv · ready · 4.6 KB · in the open folder · columns: "
+        + ", ".join(IRIS_COLUMNS)
+        + " · `./wine.csv`"
+    )
+    assert data["note"] == dataset_list.REUSE_RULES
+    assert 'pd.read_csv("wine.csv")' in data["datasets"][0]["load_code"]
+
+
+def test_exactly_the_limit_is_shown_whole():
+    shown, data = list_tool(*many(100))
+    assert len(data["datasets"]) == len(shown.splitlines()) == 100
+    assert "not_listed" not in data
+
+
+def test_builtin_rows_are_never_cut():
+    shown, data = list_tool(*many(101, created_record))
+    assert len(data["datasets"]) == len(shown.splitlines()) == 101
+    assert "not_listed" not in data
+
+
+def test_descriptions_send_the_model_to_load_code():
+    text = " ".join(description_of(dataset_list).split())
+    assert "JupyterLab" in text and "Paths start at the open folder" in text
+    for module in (dataset_list, notebook_run):
+        assert "load_code" in description_of(module)
+
+
+def test_files_past_the_limit_are_counted_by_type():
+    names = ["x.CSV", "a.json", "b.json", "c.json", "d.csv.gz", "e.csv.gz"]
+    shown, data = list_tool(*many(100), *map(open_folder_record, names))
+    assert data["not_listed"] == {
+        "count": 6,
+        "types": {".json": 3, ".csv.gz": 2, ".csv": 1},
+    }
+    assert list(data["not_listed"]["types"]) == [".json", ".csv.gz", ".csv"]
+    assert shown.splitlines()[-1] == (
+        "6 more data files not listed: 3 .json, 2 .csv.gz, 1 .csv. "
+        "Use workspace_list to find them."
+    )
+
+
+def test_an_empty_open_folder_says_no_datasets(tmp_path):
+    from tests.features.datasets.service.test_direct import Harness
+
+    h = Harness(tmp_path)
+    svc = run(h.start())
+    files = project_service.project_dir("p1", h.ws) / project_constants.FILES_DIR
+    (files / "wine_data.csv").write_text("a,b\n1,2\n")
+    svc.sync_created("p1", "user")
+    result = run(
+        call_tool(
+            dataset_list.dataset_list, {}, fake_services(datasets=svc, project_id="p1")
+        )
+    )
+    assert result.artifact == "No datasets in this project yet."
+    assert "wine_data" not in result.content
+
+
+def test_a_file_past_the_limit_is_not_listed():
+    shown, data = list_tool(*many(101))
+    assert len(data["datasets"]) == 100 and data["not_listed"]["count"] == 1
+    assert "part-100.csv" not in json.dumps(data) + shown
+    assert shown.splitlines()[-1].startswith("1 more data file not listed: 1 .csv.")
+
+
 # ---- The tools send the assistant to `dataset_list` first · unit
 # Baseline: native tool descriptions and `REUSE_RULES`
 

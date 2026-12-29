@@ -7,8 +7,8 @@ from sillytherin_agent.features.datasets.models import ClashChoice
 DatasetPanelStatus = Literal["queued", "downloading", "ready", "failed", "missing"]
 
 DatasetOrigin = Literal[
-    "downloaded", "created"
-]  # catalog download, or a file the project's code wrote
+    "downloaded", "created", "open_folder"
+]  # catalog download, a file the project's code wrote, or a file in JupyterLab's folder (never stored)
 
 
 class DatasetFileProps(TypedDict):

@@ -87,7 +87,10 @@ READERS: list[tuple[tuple[str, ...], str]] = [
 
 
 def load_code(view: "DatasetRecordView") -> str:
-    """Load code for one dataset_list row: created files by their /work path, downloads by their files."""
+    """Load code for one row: created files by their /work path, open-folder files by their path from that folder,
+    downloads by their files."""
+    if view["origin"] == "open_folder":
+        return _created_load_code(view["path"].removeprefix("./"))
     if view["origin"] == "created":
         return _created_load_code(view["path"])
     tables = [
