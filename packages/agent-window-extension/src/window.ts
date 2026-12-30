@@ -6,6 +6,7 @@ import type { TranslationBundle } from '@jupyterlab/translation';
 import { ActivityGroup } from './activity';
 import { AgentClient } from './client';
 import { showDownloadNotice } from './downloadtoasts';
+import { trackDrag } from './drag';
 import { type FileBridge, isFileRequest } from './filebridge';
 import { goBeforeRun, goToNotebookButton } from './gotonotebook';
 import { MarkdownView } from './markdown';
@@ -14,6 +15,17 @@ import { replay, setShown } from './motion';
 import { ModelPicker } from './modelpicker';
 import { WorkingFileRow } from './workingfile';
 import { HistorySheet, SettingsSheet } from './panels';
+import {
+  BUBBLE_SIZE,
+  type Corner,
+  CORNERS,
+  fitBubble,
+  fitRect,
+  type IPoint,
+  type IRect,
+  type ISize,
+  resizeRect
+} from './placement';
 import { gauge, GAUGE_LENGTH, icon, mark as logo } from './svgicons';
 import type {
   ConnectionState,
@@ -59,6 +71,20 @@ function el<K extends Exclude<keyof HTMLElementTagNameMap, 'script'>>(
 }
 
 const STORAGE_KEY = 'sillytherin-agent-window';
+
+const NORMAL_SIZE: ISize = { width: 420, height: 640 };
+const BIG_SIZE: ISize = { width: 560, height: 780 };
+
+/** What the browser remembers; versions before a field existed did not save it. */
+interface ISavedPlace extends Partial<IRect> {
+  big?: boolean;
+  min?: boolean;
+  bubble?: IPoint | null;
+}
+
+function screenSize(): ISize {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
 
 /**
  * The floating agent window and its minimised launcher. Agent messages go
@@ -245,12 +271,14 @@ export class AgentWindow {
       this._messages,
       workingFile.node,
       composer,
-      this._history.node
+      this._history.node,
+      ...CORNERS.map(corner => this._buildCorner(corner))
     );
 
     this.launcher.setAttribute('aria-label', this._trans.__('Open agent'));
     this.launcher.replaceChildren(logo(34, 'st-mark-launcher'));
     this.launcher.addEventListener('click', () => this.setMinimised(false));
+    this.launcher.addEventListener('pointerdown', e => this._dragBubble(e));
 
     this._renderSend();
     node.style.visibility = 'hidden';
@@ -353,7 +381,7 @@ export class AgentWindow {
   // ---- placement
 
   private _restore(): void {
-    let saved: { x?: number; y?: number; big?: boolean; min?: boolean };
+    let saved: ISavedPlace;
     try {
       saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
     } catch {
@@ -361,47 +389,63 @@ export class AgentWindow {
     }
     this._big = !!saved.big;
     this._renderSizeButton();
-    const width = this._big ? 560 : 420;
-    this._place(saved.x ?? window.innerWidth - width - 24, saved.y ?? 64, true);
+    const size = this._big ? BIG_SIZE : NORMAL_SIZE;
+    const width = saved.width ?? size.width;
+    this._rect = {
+      x: saved.x ?? window.innerWidth - width - 24,
+      y: saved.y ?? 64,
+      width,
+      height: saved.height ?? size.height
+    };
+    this._bubble = saved.bubble ?? null;
+    this._place();
+    this._placeBubble();
     this.setMinimised(saved.min ?? false, false);
-    window.addEventListener('resize', () =>
-      this._place(this._x, this._y, true)
-    );
+    window.addEventListener('resize', () => {
+      this._place();
+      this._placeBubble();
+    });
   }
 
   private _save(): void {
+    const place: ISavedPlace = {
+      ...this._rect,
+      big: this._big,
+      min: this._min,
+      bubble: this._bubble
+    };
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          x: this._x,
-          y: this._y,
-          big: this._big,
-          min: this._min
-        })
-      );
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(place));
     } catch {
       // Storage may be blocked; the window then starts at its default place.
     }
   }
 
-  private _place(x: number, y: number, resize = false): void {
-    let width = this.node.offsetWidth || 420;
-    let height = this.node.offsetHeight || 640;
-    if (resize) {
-      // clamp against the new size: during the size transition offsetWidth is the old one
-      width = Math.min(this._big ? 560 : 420, window.innerWidth - 16);
-      height = Math.min(this._big ? 780 : 640, window.innerHeight - 96);
-      Object.assign(this.node.style, {
-        width: `${width}px`,
-        height: `${height}px`
-      });
-    }
-    this._x = Math.max(8, Math.min(window.innerWidth - width - 8, x));
-    this._y = Math.max(40, Math.min(window.innerHeight - height - 8, y));
+  /** Show the window at its chosen place, or the nearest one that fits the screen. */
+  private _place(): void {
+    const rect = fitRect(this._rect, screenSize());
     Object.assign(this.node.style, {
-      left: `${this._x}px`,
-      top: `${this._y}px`
+      left: `${rect.x}px`,
+      top: `${rect.y}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`
+    });
+  }
+
+  /** Show the bubble where it was dropped; its settings button opens towards the middle. */
+  private _placeBubble(): void {
+    if (!this._bubble) {
+      return;
+    }
+    const screen = screenSize();
+    const { x, y } = fitBubble(this._bubble, screen);
+    const onLeft = x + BUBBLE_SIZE / 2 < screen.width / 2;
+    this.dock.dataset.side = onLeft ? 'left' : 'right';
+    Object.assign(this.dock.style, {
+      left: onLeft ? `${x}px` : 'auto',
+      right: onLeft ? 'auto' : `${screen.width - x - BUBBLE_SIZE}px`,
+      top: `${y}px`,
+      bottom: 'auto'
     });
   }
 
@@ -413,7 +457,8 @@ export class AgentWindow {
     this._resizeTimer = window.setTimeout(() => {
       delete this.node.dataset.resizing;
     }, 360);
-    this._place(this._x, this._y, true);
+    this._rect = { ...this._rect, ...(this._big ? BIG_SIZE : NORMAL_SIZE) };
+    this._place();
     this._renderSizeButton();
     this._save();
   }
@@ -433,21 +478,76 @@ export class AgentWindow {
     if ((event.target as HTMLElement).closest('button')) {
       return;
     }
-    const dx = event.clientX - this._x;
-    const dy = event.clientY - this._y;
-    const move = (e: PointerEvent) => {
-      this.node.dataset.dragging = 'true';
-      this._place(e.clientX - dx, e.clientY - dy);
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      delete this.node.dataset.dragging;
-      this._save();
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    this._trackWindow(event, (start, dx, dy) =>
+      fitRect({ ...start, x: start.x + dx, y: start.y + dy }, screenSize())
+    );
+  }
+
+  private _buildCorner(corner: Corner): HTMLElement {
+    const handle = el('div', 'jp-AgentWindow-corner');
+    handle.dataset.corner = corner;
+    handle.addEventListener('pointerdown', event =>
+      this._trackWindow(event, (start, dx, dy) => {
+        const rect = resizeRect(start, corner, dx, dy, screenSize());
+        const big =
+          rect.width > NORMAL_SIZE.width || rect.height > NORMAL_SIZE.height;
+        if (big !== this._big) {
+          this._big = big;
+          this._renderSizeButton();
+        }
+        return rect;
+      })
+    );
+    return handle;
+  }
+
+  /** Keep the window at what `next` makes of its place until the pointer is released. */
+  private _trackWindow(
+    event: PointerEvent,
+    next: (start: IRect, dx: number, dy: number) => IRect
+  ): void {
+    const start = fitRect(this._rect, screenSize());
     event.preventDefault();
+    trackDrag(
+      event,
+      (dx, dy) => {
+        delete this.node.dataset.resizing;
+        this.node.dataset.dragging = 'true';
+        this._rect = next(start, dx, dy);
+        this._place();
+      },
+      () => {
+        delete this.node.dataset.dragging;
+        this._save();
+      }
+    );
+  }
+
+  private _dragBubble(event: PointerEvent): void {
+    const { left, top } = this.dock.getBoundingClientRect();
+    // the dock also holds the settings button, which sits left of the bubble on the right side
+    const start = {
+      x:
+        this.dock.dataset.side === 'left'
+          ? left
+          : left + this.dock.offsetWidth - BUBBLE_SIZE,
+      y: top
+    };
+    trackDrag(
+      event,
+      (dx, dy) => {
+        this.dock.dataset.dragging = 'true';
+        this._bubble = fitBubble(
+          { x: start.x + dx, y: start.y + dy },
+          screenSize()
+        );
+        this._placeBubble();
+      },
+      () => {
+        delete this.dock.dataset.dragging;
+        this._save();
+      }
+    );
   }
 
   // ---- connection and events
@@ -965,6 +1065,6 @@ export class AgentWindow {
   private _replying = false;
   private _min = false;
   private _big = false;
-  private _x = 0;
-  private _y = 0;
+  private _rect: IRect = { x: 0, y: 0, ...NORMAL_SIZE };
+  private _bubble: IPoint | null = null;
 }
