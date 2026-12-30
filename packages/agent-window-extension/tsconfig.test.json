@@ -12,6 +12,9 @@
       "path": "../cells"
     },
     {
+      "path": "../codemirror"
+    },
+    {
       "path": "../docmanager"
     },
     {
@@ -25,6 +28,9 @@
     },
     {
       "path": "../notebook"
+    },
+    {
+      "path": "../rendermime"
     },
     {
       "path": "../settingregistry"

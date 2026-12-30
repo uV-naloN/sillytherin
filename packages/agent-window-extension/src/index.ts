@@ -16,6 +16,7 @@ import {
 import { IDocumentManager } from '@jupyterlab/docmanager';
 import { IEditorTracker } from '@jupyterlab/fileeditor';
 import { INotebookTracker } from '@jupyterlab/notebook';
+import { IMarkdownParser } from '@jupyterlab/rendermime';
 import { ISettingRegistry } from '@jupyterlab/settingregistry';
 import { ITranslator } from '@jupyterlab/translation';
 import type { AgentWindow } from './window';
@@ -35,7 +36,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     IThemeManager,
     IDocumentManager,
     IEditorTracker,
-    ISessionContextDialogs
+    ISessionContextDialogs,
+    IMarkdownParser
   ],
   autoStart: true,
   activate: (
@@ -47,7 +49,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     themes: IThemeManager | null,
     documents: IDocumentManager | null,
     editors: IEditorTracker | null,
-    dialogs: ISessionContextDialogs | null
+    dialogs: ISessionContextDialogs | null,
+    markdown: IMarkdownParser | null
   ) => {
     const trans = translator.load('jupyterlab');
     if (themes) {
@@ -91,7 +94,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
                   )
               }
             : undefined,
-          files
+          files,
+          markdown
         );
         const apply = () => {
           const url = new URL(setting.get('serverUrl').composite as string);

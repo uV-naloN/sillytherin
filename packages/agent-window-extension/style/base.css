@@ -302,30 +302,134 @@
   animation: jp-AgentWindow-fadeUp 260ms var(--aw-ease-out) both;
 }
 
-.jp-AgentWindow-assistant p,
-.jp-AgentWindow-assistant ul,
-.jp-AgentWindow-assistant ol {
-  margin: 0 0 8px;
+.jp-AgentWindow-assistant :is(p, ul, ol, blockquote, pre) {
+  margin: 0 0 10px;
+}
+
+.jp-AgentWindow-assistant p {
   white-space: pre-wrap;
 }
 
-.jp-AgentWindow-assistant ul,
-.jp-AgentWindow-assistant ol {
+.jp-AgentWindow-assistant :is(ul, ol) {
   padding-left: 22px;
+}
+
+.jp-AgentWindow-assistant li > :is(p) {
+  margin-bottom: 4px;
+}
+
+.jp-AgentWindow-assistant li > :is(ul, ol) {
+  margin: 2px 0 0;
+}
+
+.jp-AgentWindow-assistant li:not(:first-child) {
+  margin-top: 3px;
 }
 
 .jp-AgentWindow-assistant li::marker {
   color: var(--aw-mfg);
 }
 
-.jp-AgentWindow-assistant :last-child {
+.jp-AgentWindow-assistant
+  li:is(:has(> input[type='checkbox']), :has(> p > input[type='checkbox'])) {
+  list-style: none;
+}
+
+.jp-AgentWindow-assistant li input[type='checkbox'] {
+  margin: 0 6px 0 -20px;
+  vertical-align: -2px;
+  accent-color: var(--aw-primary);
+}
+
+.jp-AgentWindow-assistant :is(h1, h2, h3, h4, h5, h6) {
+  margin: 16px 0 6px;
+  font-size: var(--jp-ui-font-size1);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.jp-AgentWindow-assistant h1 {
+  font-size: var(--jp-ui-font-size3);
+}
+
+.jp-AgentWindow-assistant h2 {
+  font-size: var(--jp-ui-font-size2);
+}
+
+.jp-AgentWindow-assistant a[href] {
+  color: var(--jp-content-link-color);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.jp-AgentWindow-assistant blockquote {
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--aw-primary);
+  color: var(--aw-mfg);
+}
+
+.jp-AgentWindow-assistant hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--aw-border);
+}
+
+/* a wide table scrolls on its own, so the panel keeps its width */
+.jp-AgentWindow-table {
+  margin: 0 0 10px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--aw-border);
+  border-radius: 10px;
+}
+
+.jp-AgentWindow-table table {
+  border-collapse: collapse;
+  font-size: var(--jp-ui-font-size1);
+  font-variant-numeric: tabular-nums;
+}
+
+.jp-AgentWindow-table :is(th, td) {
+  min-width: 48px;
+  max-width: 280px;
+  padding: 7px 12px;
+  overflow-wrap: break-word;
+  text-align: left;
+  vertical-align: top;
+}
+
+.jp-AgentWindow-table :is(th, td)[align='right'] {
+  text-align: right;
+}
+
+.jp-AgentWindow-table :is(th, td)[align='center'] {
+  text-align: center;
+}
+
+.jp-AgentWindow-table th {
+  background: var(--aw-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.jp-AgentWindow-table td {
+  border-top: 1px solid var(--aw-border);
+}
+
+.jp-AgentWindow-assistant > :first-child {
+  margin-top: 0;
+}
+
+.jp-AgentWindow-assistant > :last-child,
+.jp-AgentWindow-assistant :is(blockquote, li) > :last-child {
   margin-bottom: 0;
 }
 
 /* a caret while the reply streams; it restarts with each token, so it blinks only when paused */
 .jp-AgentWindow-assistant[data-streaming='true'] > p:last-child::after,
 .jp-AgentWindow-assistant[data-streaming='true']
-  > .jp-AgentWindow-heading:last-child::after,
+  > :is(h1, h2, h3, h4, h5, h6):last-child::after,
 .jp-AgentWindow-assistant[data-streaming='true']
   > :is(ul, ol):last-child
   > li:last-child::after {
@@ -354,14 +458,19 @@
   font-size: var(--jp-ui-font-size1);
 }
 
-.jp-AgentWindow-assistant .jp-AgentWindow-code {
-  margin: 0 0 8px;
-  max-height: none;
+.jp-AgentWindow-assistant pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--aw-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--aw-muted) 45%, var(--aw-bg));
+  line-height: 1.5;
 }
 
-.jp-AgentWindow-heading {
-  margin: 4px 0 6px;
-  font-weight: 600;
+.jp-AgentWindow-assistant pre > :is(code) {
+  padding: 0;
+  background: none;
+  white-space: pre;
 }
 
 .jp-AgentWindow-notice {
