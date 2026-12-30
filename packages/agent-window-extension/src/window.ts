@@ -1,12 +1,14 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
+import type { IMarkdownParser } from '@jupyterlab/rendermime';
 import type { TranslationBundle } from '@jupyterlab/translation';
 import { ActivityGroup } from './activity';
 import { AgentClient } from './client';
 import { showDownloadNotice } from './downloadtoasts';
 import { type FileBridge, isFileRequest } from './filebridge';
 import { goBeforeRun, goToNotebookButton } from './gotonotebook';
+import { MarkdownView } from './markdown';
 import type { INotebookAnswer, NotebookBridge } from './notebookbridge';
 import { replay, setShown } from './motion';
 import { ModelPicker } from './modelpicker';
@@ -56,82 +58,20 @@ function el<K extends Exclude<keyof HTMLElementTagNameMap, 'script'>>(
   return node;
 }
 
-/** Add `text` to `parent` with `code`, **bold** and *italic* marked up; never as HTML. */
-function addInline(parent: HTMLElement, text: string): void {
-  const parts = text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\s][^*\n]*\*)/);
-  for (const part of parts) {
-    if (!part) {
-      continue;
-    }
-    if (part.startsWith('`')) {
-      parent.append(el('code', '', part.slice(1, -1)));
-    } else if (part.startsWith('**')) {
-      parent.append(el('strong', '', part.slice(2, -2)));
-    } else if (part.startsWith('*')) {
-      parent.append(el('em', '', part.slice(1, -1)));
-    } else {
-      parent.append(document.createTextNode(part));
-    }
-  }
-}
-
-/** A small, safe Markdown view: paragraphs, headings, lists and fenced code. */
-function renderMarkdown(into: HTMLElement, text: string): void {
-  into.replaceChildren();
-  const lines = text.split('\n');
-  let i = 0;
-  const special = (l: string) =>
-    /^```/.test(l) || /^\s*(?:[-*]|\d+\.) /.test(l) || /^#{1,4} /.test(l);
-  while (i < lines.length) {
-    const line = lines[i];
-    if (/^```/.test(line)) {
-      const code: string[] = [];
-      i++;
-      while (i < lines.length && !/^```/.test(lines[i])) {
-        code.push(lines[i++]);
-      }
-      i++;
-      into.append(el('pre', 'jp-AgentWindow-code', code.join('\n')));
-    } else if (/^\s*(?:[-*]|\d+\.) /.test(line)) {
-      const ordered = /^\s*\d+\./.test(line);
-      const list = el(ordered ? 'ol' : 'ul');
-      while (i < lines.length && /^\s*(?:[-*]|\d+\.) /.test(lines[i])) {
-        const item = el('li');
-        addInline(item, lines[i++].replace(/^\s*(?:[-*]|\d+\.) /, ''));
-        list.append(item);
-      }
-      into.append(list);
-    } else if (/^#{1,4} /.test(line)) {
-      const heading = el('div', 'jp-AgentWindow-heading');
-      addInline(heading, line.replace(/^#{1,4} /, ''));
-      into.append(heading);
-      i++;
-    } else if (!line.trim()) {
-      i++;
-    } else {
-      const para = el('p');
-      const rows: string[] = [];
-      while (i < lines.length && lines[i].trim() && !special(lines[i])) {
-        rows.push(lines[i++]);
-      }
-      addInline(para, rows.join('\n'));
-      into.append(para);
-    }
-  }
-}
-
 const STORAGE_KEY = 'sillytherin-agent-window';
 
 /**
- * The floating agent window and its minimised launcher. All text from the
- * server is set with textContent, never as HTML.
+ * The floating agent window and its minimised launcher. Agent messages go
+ * through MarkdownView, which sanitizes them; all other text from the server is
+ * set with textContent, never as HTML.
  */
 export class AgentWindow {
   constructor(
     private _trans: TranslationBundle,
     private _notebooks?: NotebookBridge,
     private _theme?: { isDark: () => boolean; set: (dark: boolean) => void },
-    private _files?: FileBridge
+    private _files?: FileBridge,
+    private _markdown: IMarkdownParser | null = null
   ) {
     this._client = new AgentClient(
       e => this._handle(e),
@@ -562,7 +502,7 @@ export class AgentWindow {
         this._files?.startReply();
         this._replying = true;
         // thinking can arrive before this event and has already opened the reply
-        if (!this._replyBox || this._replyBox.text.textContent) {
+        if (!this._replyBox || this._replyRaw) {
           this._startReply();
         }
         this._renderSend();
@@ -575,7 +515,7 @@ export class AgentWindow {
         this._files?.endReply();
         if (event.text) {
           this._replyRaw = event.text;
-          renderMarkdown(this._reply().text, this._replyRaw);
+          this._reply().view.setText(this._replyRaw);
         }
         this._finishReply('finished');
         this._replying = false;
@@ -670,41 +610,51 @@ export class AgentWindow {
   // ---- messages
 
   private _addLine(role: string, text: string, kind = ''): void {
+    if (role === 'assistant') {
+      const view = this._markdownView();
+      this._messages.append(view.node);
+      view.setText(text);
+      this._scroll();
+      return;
+    }
     const line = el(
       'div',
-      role === 'user'
-        ? 'jp-AgentWindow-user'
-        : role === 'assistant'
-          ? 'jp-AgentWindow-assistant'
-          : 'jp-AgentWindow-notice',
+      role === 'user' ? 'jp-AgentWindow-user' : 'jp-AgentWindow-notice',
       text
     );
     if (kind) {
       line.dataset.kind = kind;
     }
-    if (role === 'assistant') {
-      renderMarkdown(line, text);
-    }
     this._messages.append(line);
     this._scroll();
   }
 
+  private _markdownView(): MarkdownView {
+    const view = new MarkdownView(this._markdown, () => {
+      // the chat may have been switched while the message was rendering
+      if (view.node.isConnected) {
+        this._scroll();
+      }
+    });
+    return view;
+  }
+
   private _append(delta: string): void {
     this._replyRaw += delta;
-    renderMarkdown(this._reply().text, this._replyRaw);
+    this._reply().view.setText(this._replyRaw);
     this._scroll();
   }
 
   private _startReply(): void {
     this._replyRaw = '';
     const group = new ActivityGroup(this._trans);
-    const text = el('div', 'jp-AgentWindow-assistant');
-    text.dataset.streaming = 'true';
-    this._messages.append(group.node, text);
-    this._replyBox = { group, text };
+    const view = this._markdownView();
+    view.node.dataset.streaming = 'true';
+    this._messages.append(group.node, view.node);
+    this._replyBox = { group, view };
   }
 
-  private _reply(): { group: ActivityGroup; text: HTMLElement } {
+  private _reply(): { group: ActivityGroup; view: MarkdownView } {
     if (!this._replyBox) {
       this._startReply();
     }
@@ -719,12 +669,12 @@ export class AgentWindow {
       return;
     }
     box.group.setStatus(status);
-    delete box.text.dataset.streaming;
+    delete box.view.node.dataset.streaming;
     if (box.group.isEmpty) {
       box.group.node.remove();
     }
-    if (!box.text.textContent) {
-      box.text.remove();
+    if (!this._replyRaw) {
+      box.view.node.remove();
     }
   }
 
@@ -1004,7 +954,7 @@ export class AgentWindow {
   private _sendButton!: HTMLButtonElement;
   private _sizeButton!: HTMLButtonElement;
   private _resizeTimer = 0;
-  private _replyBox: { group: ActivityGroup; text: HTMLElement } | null = null;
+  private _replyBox: { group: ActivityGroup; view: MarkdownView } | null = null;
   private _history!: HistorySheet;
   private _settings!: SettingsSheet;
   private _modal!: HTMLElement;
