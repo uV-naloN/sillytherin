@@ -43,6 +43,7 @@
 /* ---- window */
 
 .jp-AgentWindow {
+  box-sizing: border-box;
   position: fixed;
   z-index: 1000;
   display: flex;
@@ -51,7 +52,6 @@
   min-height: 320px;
   max-width: calc(100vw - 16px);
   overflow: hidden;
-  resize: both;
   border: 1px solid var(--aw-border);
   border-radius: calc(var(--aw-radius) + 6px);
   background: var(--aw-bg);
@@ -151,6 +151,40 @@
   }
 }
 
+/* ---- corners: hold and drag to resize */
+
+.jp-AgentWindow-corner {
+  position: absolute;
+  z-index: 10;
+  width: 14px;
+  height: 14px;
+  touch-action: none;
+}
+
+.jp-AgentWindow-corner[data-corner^='n'] {
+  top: 0;
+}
+
+.jp-AgentWindow-corner[data-corner^='s'] {
+  bottom: 0;
+}
+
+.jp-AgentWindow-corner[data-corner$='w'] {
+  left: 0;
+}
+
+.jp-AgentWindow-corner[data-corner$='e'] {
+  right: 0;
+}
+
+.jp-AgentWindow-corner:is([data-corner='nw'], [data-corner='se']) {
+  cursor: nwse-resize;
+}
+
+.jp-AgentWindow-corner:is([data-corner='ne'], [data-corner='sw']) {
+  cursor: nesw-resize;
+}
+
 /* ---- header */
 
 .jp-AgentWindow-header {
@@ -164,6 +198,7 @@
   background: var(--aw-bg);
   cursor: grab;
   user-select: none;
+  touch-action: none;
   transition:
     border-color var(--aw-med) ease-out,
     background-color var(--aw-med) ease-out;
@@ -900,6 +935,7 @@
   box-shadow: var(--st-shadow-window, 0 12px 32px rgb(0 0 0 / 30%));
   cursor: pointer;
   pointer-events: auto;
+  touch-action: none;
   transition:
     transform var(--aw-slow) var(--aw-spring),
     box-shadow var(--aw-med) ease-out,
@@ -1021,6 +1057,30 @@
 
 .jp-AgentDock-settings:hover > span {
   background: var(--aw-muted);
+}
+
+/* on the left half of the screen the settings button drops out to the right */
+.jp-AgentDock[data-side='left'] {
+  flex-direction: row;
+  transform-origin: 0 50%;
+}
+
+.jp-AgentDock[data-side='left'] .jp-AgentDock-settings {
+  padding: 0 0 0 10px;
+}
+
+.jp-AgentDock[data-side='left']
+  .jp-AgentLauncher:not(:hover, :focus-visible)
+  + .jp-AgentDock-settings:not(:hover, :focus-visible) {
+  transform: translateX(-14px) scale(0.85);
+}
+
+.jp-AgentDock[data-dragging='true'] .jp-AgentLauncher {
+  cursor: grabbing;
+}
+
+.jp-AgentDock[data-dragging='true'] .jp-AgentDock-settings {
+  visibility: hidden;
 }
 
 /* ---- settings modal */
