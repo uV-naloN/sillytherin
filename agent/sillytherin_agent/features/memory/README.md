@@ -2,17 +2,17 @@
 
 Facts worth knowing in later chats, one row per fact, kept per opened folder. The assistant saves them by itself or when the user asks, replaces one when the user changes their mind, and forgets one on request. Every chat in the folder gets all of its facts as one system note, which is never stored in the chat.
 
-| File                 | Holds                                                                 |
-| -------------------- | --------------------------------------------------------------------- |
-| `constants.py`       | the limits, the note header, the refusal texts                        |
-| `models.py`          | the `memories` table, a fact with its id, a forgotten fact            |
-| `exceptions.py`      | `MemoryRefused`                                                       |
-| `rules.py`           | the clean-up, the note, and which facts may be saved or changed       |
-| `repository.py`      | the SQL, always limited to one folder                                 |
-| `service.py`         | `MemoryService`: the folder key, the limits, safe errors              |
-| `tools/remember.py`  | `remember`: the tool the model calls to save or replace one fact      |
-| `tools/forget.py`    | `forget`: the tool the model calls to remove one fact                 |
-| `tools/protocols.py` | what the tools need from the running message                          |
+| File                 | Holds                                                            |
+| -------------------- | ---------------------------------------------------------------- |
+| `constants.py`       | the limits, the note header, the refusal texts                   |
+| `models.py`          | the `memories` table, a fact with its id, a forgotten fact       |
+| `exceptions.py`      | `MemoryRefused`                                                  |
+| `rules.py`           | the clean-up, the note, and which facts may be saved or changed  |
+| `repository.py`      | the SQL, always limited to one folder                            |
+| `service.py`         | `MemoryService`: the folder key, the limits, safe errors         |
+| `tools/remember.py`  | `remember`: the tool the model calls to save or replace one fact |
+| `tools/forget.py`    | `forget`: the tool the model calls to remove one fact            |
+| `tools/protocols.py` | what the tools need from the running message                     |
 
 **Folder:** the real path of the opened folder. Two paths to the same folder share its memory; a renamed or moved folder starts empty.
 
