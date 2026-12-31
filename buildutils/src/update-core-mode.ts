@@ -8,6 +8,17 @@ import * as path from 'path';
 import * as utils from './utils';
 import { upgradeLock } from './update-staging-lock';
 
+/**
+ * Workspace packages that are not published on npm. The core build installs its
+ * packages from npm, so these are only available in dev mode.
+ */
+const UNPUBLISHED_PACKAGES = [
+  '@jupyterlab/agent-window-extension',
+  '@jupyterlab/missing-package-extension',
+  '@jupyterlab/theme-sillytherin-dark-extension',
+  '@jupyterlab/theme-sillytherin-light-extension'
+];
+
 interface IUpdateCoreModeOptions {
   skipAssets?: boolean;
 }
@@ -36,6 +47,12 @@ function updateCoreMode(skipAssets: boolean = false): void {
   data['jupyterlab']['outputDir'] = '..';
   data['jupyterlab']['staticDir'] = '../static';
   data['jupyterlab']['linkedPackages'] = {};
+
+  UNPUBLISHED_PACKAGES.forEach(name => {
+    delete data['dependencies'][name];
+    delete data['resolutions'][name];
+    delete data['jupyterlab']['extensions'][name];
+  });
 
   if (skipAssets) {
     // Write directly to core.package.json without touching staging.
